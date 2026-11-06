@@ -1,0 +1,65 @@
+
+server:
+  port: 8081
+
+spring:
+  application:
+    name: booking
+
+  # --- Spike-only datasource: H2 in-memory so the app starts without external
+  # infrastructure. Stage 2+ will replace this with Testcontainers PostgreSQL.
+  datasource:
+    url: jdbc:h2:mem:booking;DB_CLOSE_DELAY=-1;MODE=PostgreSQL
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: ""
+
+  jpa:
+    hibernate:
+      ddl-auto: none
+    open-in-view: false
+    properties:
+      hibernate:
+        format_sql: true
+
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+
+  # --- Spike-only: Kafka auto-configuration disabled so the app starts without
+  # a broker. spring-kafka itself is verified on the classpath and in tests.
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.kafka.autoconfigure.KafkaAutoConfiguration
+
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          # Spike-only dummy issuer; real issuer wiring comes in Stage 2.
+          jwk-set-uri: http://localhost:0/.well-known/jwks.json
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+
+resilience4j:
+  circuitbreaker:
+    instances:
+      spike:
+        sliding-window-type: COUNT_BASED
+        sliding-window-size: 10
+        minimum-number-of-calls: 5
+        failure-rate-threshold: 50
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+
+logging:
+  level:
+    root: INFO

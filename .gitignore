@@ -1,0 +1,64 @@
+### IntelliJ IDEA ###
+out/
+!**/src/main/**/out/
+!**/src/test/**/out/
+.kotlin
+
+### Eclipse ###
+.apt_generated
+.classpath
+.factorypath
+.project
+.settings
+.springBeans
+.sts4-cache
+bin/
+!**/src/main/**/bin/
+!**/src/test/**/bin/
+
+### NetBeans ###
+/nbproject/private/
+/nbbuild/
+/dist/
+/nbdist/
+/.nb-gradle/
+
+### VS Code ###
+.vscode/
+
+### Mac OS ###
+.DS_Store
+
+### Project-specific (ignored by git) ###
+Booking.iml
+COMPATIBILITY.md
+mvnw
+mvnw.cmd
+.idea/
+.mvn/
+/target/classes/com/booking/api/model/PingResponse.class
+/target/classes/com/booking/api/ApiUtil.class
+/target/classes/com/booking/api/SpikeApi.class
+/target/classes/com/booking/config/SecurityConfig.class
+/target/classes/com/booking/BookingApplication.class
+/target/classes/db/migration/V1__spike_baseline.sql
+/target/classes/application.yaml
+/target/generated-sources/openapi/.openapi-generator/FILES
+/target/generated-sources/openapi/.openapi-generator/openapi.yaml-generate-api.sha256
+/target/generated-sources/openapi/.openapi-generator/VERSION
+/target/generated-sources/openapi/src/main/java/com/booking/api/model/PingResponse.java
+/target/generated-sources/openapi/src/main/java/com/booking/api/ApiUtil.java
+/target/generated-sources/openapi/src/main/java/com/booking/api/SpikeApi.java
+/target/generated-sources/openapi/.openapi-generator-ignore
+/target/generated-sources/openapi/pom.xml
+/target/generated-sources/openapi/README.md
+/target/maven-archiver/pom.properties
+/target/maven-status/maven-compiler-plugin/compile/default-compile/createdFiles.lst
+/target/maven-status/maven-compiler-plugin/compile/default-compile/inputFiles.lst
+/target/maven-status/maven-compiler-plugin/testCompile/default-testCompile/createdFiles.lst
+/target/maven-status/maven-compiler-plugin/testCompile/default-testCompile/inputFiles.lst
+/target/surefire-reports/com.booking.BookingApplicationTests.txt
+/target/surefire-reports/TEST-com.booking.BookingApplicationTests.xml
+/target/test-classes/com/booking/BookingApplicationTests.class
+/target/booking-0.1.0-SNAPSHOT.jar
+/target/booking-0.1.0-SNAPSHOT.jar.original

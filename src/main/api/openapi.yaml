@@ -1,0 +1,41 @@
+openapi: 3.0.4
+info:
+  title: Booking API (compatibility spike)
+  description: >
+    Minimal contract used to verify that OpenAPI Generator produces compilable
+    Java code for the Java 25 / Spring Boot 4 stack. No business logic yet.
+  version: 0.1.0
+servers:
+  - url: /
+    description: local
+tags:
+  - name: spike
+    description: Compatibility spike endpoints
+paths:
+  /api/spike/ping:
+    get:
+      tags:
+        - spike
+      operationId: ping
+      summary: Liveness probe for the generated API interface
+      responses:
+        '200':
+          description: Static acknowledgement payload
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PingResponse'
+components:
+  schemas:
+    PingResponse:
+      type: object
+      required:
+        - message
+      properties:
+        message:
+          type: string
+          description: Static acknowledgement message
+        timestamp:
+          type: string
+          format: date-time
+          description: Server time of the response
