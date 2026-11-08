@@ -18,7 +18,7 @@
     <description>Booking project</description>
 
     <properties>
-        <java.version>25</java.version>
+        <java.version>21</java.version>
 
         <!--
             Versions NOT managed by the Spring Boot 4 BOM - pinned explicitly here.
@@ -165,8 +165,8 @@
                         <configuration>
                             <rules>
                                 <requireJavaVersion>
-                                    <version>[25,)</version>
-                                    <message>Java 25 LTS is required. Point JAVA_HOME to a JDK 25 installation.</message>
+                                    <version>[21,)</version>
+                                    <message>Java 21 LTS is required. Point JAVA_HOME to a JDK 21 installation.</message>
                                 </requireJavaVersion>
                                 <requireMavenVersion>
                                     <version>[3.9.6,)</version>
@@ -180,20 +180,25 @@
                 </executions>
             </plugin>
 
-            <!-- OpenAPI Generator: generates Java interfaces + models from the contract.
-                 Generated sources are added to the compile root automatically. -->
+            <!-- OpenAPI Generator: contract-first code generation.
+                 The contract lives in src/main/resources/openapi/booking-api.yaml and is
+                 modified first; Maven then generates the server interfaces + DTOs and the
+                 Java client. Generated code lands in target/generated-sources, is never
+                 manually edited and never committed to Git. -->
             <plugin>
                 <groupId>org.openapitools</groupId>
                 <artifactId>openapi-generator-maven-plugin</artifactId>
                 <version>${openapi-generator.version}</version>
                 <executions>
+                    <!-- Server side: Spring MVC interfaces + DTOs implemented by controllers -->
                     <execution>
-                        <id>generate-api</id>
+                        <id>generate-server-api</id>
                         <goals>
                             <goal>generate</goal>
                         </goals>
                         <configuration>
-                            <inputSpec>${project.basedir}/src/main/api/openapi.yaml</inputSpec>
+                            <inputSpec>${project.basedir}/src/main/resources/openapi/booking-api.yaml</inputSpec>
+                            <output>${project.build.directory}/generated-sources/openapi-server</output>
                             <generatorName>spring</generatorName>
                             <apiPackage>com.booking.api</apiPackage>
                             <modelPackage>com.booking.api.model</modelPackage>
@@ -206,6 +211,70 @@
                                 <openApiNullable>false</openApiNullable>
                                 <useTags>true</useTags>
                             </configOptions>
+                        </configuration>
+                    </execution>
+                    <!-- Client side: Java client (Spring RestClient) used by integration
+                         tests to verify the contract over real HTTP -->
+                    <execution>
+                        <id>generate-java-client</id>
+                        <goals>
+                            <goal>generate</goal>
+                        </goals>
+                        <configuration>
+                            <inputSpec>${project.basedir}/src/main/resources/openapi/booking-api.yaml</inputSpec>
+                            <output>${project.build.directory}/generated-sources/openapi-client</output>
+                            <generatorName>java</generatorName>
+                            <library>restclient</library>
+                            <apiPackage>com.booking.client.api</apiPackage>
+                            <modelPackage>com.booking.client.model</modelPackage>
+                            <generateApiTests>false</generateApiTests>
+                            <generateModelTests>false</generateModelTests>
+                            <configOptions>
+                                <useJakartaEe>true</useJakartaEe>
+                                <openApiNullable>false</openApiNullable>
+                                <hideGenerationTimestamp>true</hideGenerationTimestamp>
+                            </configOptions>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+
+            <!-- Registers the generated sources with the Maven model explicitly.
+                 The openapi-generator plugin adds its own compile source root
+                 (addCompileSourceRoot defaults to true), but IDEs only reliably
+                 pick up roots declared via build-helper, so both roots are
+                 declared here as well (MavenProject deduplicates equal paths). -->
+            <plugin>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>build-helper-maven-plugin</artifactId>
+                <version>3.6.1</version>
+                <executions>
+                    <!-- Server side: Spring MVC interfaces + DTOs (main compile root) -->
+                    <execution>
+                        <id>add-openapi-server-source</id>
+                        <phase>generate-sources</phase>
+                        <goals>
+                            <goal>add-source</goal>
+                        </goals>
+                        <configuration>
+                            <sources>
+                                <source>${project.build.directory}/generated-sources/openapi-server/src/main/java</source>
+                            </sources>
+                        </configuration>
+                    </execution>
+                    <!-- Client side: Java client (test compile root only):
+                         integration tests drive the API through the generated
+                         client to verify the contract over real HTTP. -->
+                    <execution>
+                        <id>add-openapi-client-test-source</id>
+                        <phase>generate-test-sources</phase>
+                        <goals>
+                            <goal>add-test-source</goal>
+                        </goals>
+                        <configuration>
+                            <sources>
+                                <source>${project.build.directory}/generated-sources/openapi-client/src/main/java</source>
+                            </sources>
                         </configuration>
                     </execution>
                 </executions>

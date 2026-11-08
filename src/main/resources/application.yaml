@@ -6,17 +6,16 @@ spring:
   application:
     name: booking
 
-  # --- Spike-only datasource: H2 in-memory so the app starts without external
-  # infrastructure. Stage 2+ will replace this with Testcontainers PostgreSQL.
   datasource:
-    url: jdbc:h2:mem:booking;DB_CLOSE_DELAY=-1;MODE=PostgreSQL
-    driver-class-name: org.h2.Driver
-    username: sa
-    password: ""
+    url: jdbc:postgresql://localhost:5433/booking
+    username: booking_user
+    password: booking_password
+    driver-class-name: org.postgresql.Driver
 
   jpa:
     hibernate:
-      ddl-auto: none
+      # Schema is owned by Flyway; Hibernate only validates the mapping.
+      ddl-auto: validate
     open-in-view: false
     properties:
       hibernate:
@@ -32,12 +31,8 @@ spring:
     exclude:
       - org.springframework.boot.kafka.autoconfigure.KafkaAutoConfiguration
 
-  security:
-    oauth2:
-      resourceserver:
-        jwt:
-          # Spike-only dummy issuer; real issuer wiring comes in Stage 2.
-          jwk-set-uri: http://localhost:0/.well-known/jwks.json
+  # Authentication is currently disabled (SecurityConfig permits all requests);
+  # no OAuth2 resource server JWT configuration is needed.
 
 management:
   endpoints:
@@ -63,3 +58,21 @@ springdoc:
 logging:
   level:
     root: INFO
+
+booking:
+  # Maximum booking duration (requirement example: 8 hours).
+  max-duration: PT8H
+  # Confirmation deadline = startsAt - confirmation-window.
+  confirmation-window: PT1H
+  # Bookings must start at least this far in the future.
+  min-lead-time: PT0S
+  # Background jobs.
+  expiry-sweep-interval: PT1M
+  outbox-poll-interval: PT30S
+  outbox-retry-delay: PT2M
+  outbox-max-attempts: 10
+  # Simple sliding-window rate limit on booking creation per organizer.
+  booking-rate-limit: 20
+  rate-limit-window: PT1H
+  # Statistics recalculation window (days back from today, UTC).
+  statistics-days-back: 30

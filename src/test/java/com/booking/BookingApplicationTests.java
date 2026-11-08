@@ -5,7 +5,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
-import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureRestTestClient;
 import org.springframework.test.web.servlet.client.RestTestClient;
 import org.testcontainers.containers.PostgreSQLContainer;
@@ -17,7 +16,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * Stage 1 compatibility smoke test.
  * Verifies that the full stack (Spring Boot 4 + MVC + JPA/Hibernate + Security
- * OAuth2 resource server + Kafka + Flyway + PostgreSQL + Springdoc + Resilience4j)
+ * (permit-all) + Kafka + Flyway + PostgreSQL + Springdoc + Resilience4j)
  * starts and serves the OpenAPI contract on Java 25.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -36,20 +35,16 @@ class BookingApplicationTests {
     @Autowired
     RestTestClient restTestClient;
 
-    @Autowired
-    JwtDecoder jwtDecoder;
-
     @Test
     void contextLoadsWithFullStack() {
         // Reaching this point means the Spring context started successfully with:
         // - DispatcherServlet (Spring MVC)
         // - Hibernate 7.x via Spring Data JPA
-        // - Spring Security OAuth2 resource server (JwtDecoder bean present)
+        // - Spring Security with a permit-all filter chain (authentication disabled)
         // - spring-kafka 4.x on the classpath (compilation-verified; KafkaAutoConfiguration
         //   is excluded in the spike because no broker is available)
         // - Flyway + PostgreSQL Testcontainer via @ServiceConnection
         // - Springdoc OpenAPI + Resilience4j on the classpath
-        assertThat(jwtDecoder).isNotNull();
     }
 
     @Test
