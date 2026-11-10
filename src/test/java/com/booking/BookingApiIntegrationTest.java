@@ -38,8 +38,14 @@ import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -396,6 +402,75 @@ class BookingApiIntegrationTest {
                 .roomId(room.getId()).organizerId("user-" + UUID.randomUUID()).title("Adjacent")
                 .startsAt(tomorrowAt(11)).endsAt(tomorrowAt(12)));
         assertThat(adjacent.getStatus()).isEqualTo(BookingStatus.PENDING);
+    }
+
+    /**
+     * Concurrency requirement: a plain SELECT-then-INSERT is prohibited, because
+     * two concurrent transactions could both see a free slot. Booking creation
+     * takes a SELECT ... FOR UPDATE lock on the room row and runs the overlap
+     * check inside the same transaction, so two concurrent attempts for the
+     * same room are serialized: exactly one succeeds (201), the other fails
+     * with 409 Conflict, and exactly one booking row is persisted.
+     */
+    @Test
+    void concurrentBookingAttemptsForSameSlotExactlyOneSucceeds() throws Exception {
+        RoomResponse room = createRoom("Concurrent " + UUID.randomUUID(), 6);
+        OffsetDateTime startsAt = tomorrowAt(15);
+        OffsetDateTime endsAt = tomorrowAt(16);
+
+        int attempts = 2;
+        ExecutorService executor = Executors.newFixedThreadPool(attempts);
+        try {
+            CountDownLatch ready = new CountDownLatch(attempts);
+            CountDownLatch release = new CountDownLatch(1);
+            List<Future<Object>> futures = new ArrayList<>();
+            for (int i = 0; i < attempts; i++) {
+                String organizerId = "user-" + UUID.randomUUID();
+                futures.add(executor.submit(() -> {
+                    ready.countDown();
+                    release.await();
+                    try {
+                        return bookings(client()).createBooking(new CreateBookingRequest()
+                                .roomId(room.getId()).organizerId(organizerId)
+                                .title("Concurrent " + organizerId)
+                                .startsAt(startsAt).endsAt(endsAt));
+                    } catch (RestClientResponseException ex) {
+                        return ex;
+                    }
+                }));
+            }
+
+            // Both threads must be at the barrier before either starts, so the
+            // two create requests race against each other, not the test setup.
+            assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue();
+            release.countDown();
+
+            int created = 0;
+            int conflicts = 0;
+            for (Future<Object> future : futures) {
+                Object result = future.get(30, TimeUnit.SECONDS);
+                if (result instanceof BookingResponse booking) {
+                    created++;
+                    assertThat(booking.getStatus()).isEqualTo(BookingStatus.PENDING);
+                } else if (result instanceof RestClientResponseException ex) {
+                    conflicts++;
+                    assertThat(ex.getStatusCode().value()).isEqualTo(409);
+                } else {
+                    throw new AssertionError("Unexpected concurrent create result: " + result);
+                }
+            }
+
+            // Exactly one succeeds; the loser gets 409 Conflict.
+            assertThat(created).as("exactly one concurrent create must succeed").isEqualTo(1);
+            assertThat(conflicts).as("exactly one concurrent create must conflict").isEqualTo(1);
+
+            // Exactly one booking row is persisted for the room.
+            Integer bookingCount = jdbcTemplate.queryForObject(
+                    "SELECT count(*) FROM bookings WHERE room_id = ?", Integer.class, room.getId());
+            assertThat(bookingCount).isEqualTo(1);
+        } finally {
+            executor.shutdownNow();
+        }
     }
 
     @Test

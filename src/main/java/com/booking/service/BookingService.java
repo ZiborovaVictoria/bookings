@@ -29,18 +29,6 @@ import java.util.UUID;
 
 /**
  * Business logic for bookings.
- * <p>
- * Rules:
- * <ul>
- *   <li>startsAt must be before endsAt;</li>
- *   <li>past bookings are prohibited;</li>
- *   <li>duration is limited (default 8 hours);</li>
- *   <li>PENDING and CONFIRMED occupy the room; CANCELLED and EXPIRED release the slot;</li>
- *   <li>confirmation after the deadline is prohibited;</li>
- *   <li>reconfirming an already CONFIRMED booking is idempotent;</li>
- *   <li>a DISABLED room cannot be booked.</li>
- * </ul>
- * All time is taken from the embedded {@link Clock} (UTC), never Instant.now().
  */
 @Service
 public class BookingService {
@@ -110,7 +98,8 @@ public class BookingService {
                             properties.bookingRateLimit(), properties.rateLimitWindow()));
         }
 
-        Room room = roomRepository.findById(roomId)
+        // exactly one of two concurrent creates can succeed.
+        Room room = roomRepository.lockByIdForUpdate(roomId)
                 .orElseThrow(() -> ApiExceptions.notFound("Room %s not found".formatted(roomId)));
         if (!room.isActive()) {
             throw ApiExceptions.bookingConflict(
