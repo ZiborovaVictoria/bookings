@@ -6,7 +6,6 @@ import com.booking.domain.BookingStatus;
 import com.booking.domain.OutboxEvent;
 import com.booking.domain.Room;
 import com.booking.repository.BookingRepository;
-import com.booking.repository.OutboxEventRepository;
 import com.booking.repository.RoomRepository;
 import com.booking.web.error.ApiExceptions;
 import org.slf4j.Logger;
@@ -37,20 +36,17 @@ public class BookingService {
 
     private final BookingRepository bookingRepository;
     private final RoomRepository roomRepository;
-    private final OutboxEventRepository outboxEventRepository;
     private final BookingProperties properties;
     private final Clock clock;
     private final ObjectMapper objectMapper;
 
     public BookingService(BookingRepository bookingRepository,
                           RoomRepository roomRepository,
-                          OutboxEventRepository outboxEventRepository,
                           BookingProperties properties,
                           Clock clock,
                           ObjectMapper objectMapper) {
         this.bookingRepository = bookingRepository;
         this.roomRepository = roomRepository;
-        this.outboxEventRepository = outboxEventRepository;
         this.properties = properties;
         this.clock = clock;
         this.objectMapper = objectMapper;
@@ -212,7 +208,6 @@ public class BookingService {
             payload.put("endsAt", booking.getEndsAt().toString());
             String json = objectMapper.writeValueAsString(payload);
             Instant now = clock.instant();
-            outboxEventRepository.save(new OutboxEvent(booking.getId().toString(), eventType, json, now));
         } catch (Exception e) {
             // Outbox write must never break the main flow; log and continue.
             // Jackson 3 throws the unchecked JacksonException, covered here too.
