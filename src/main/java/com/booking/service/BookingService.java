@@ -3,7 +3,6 @@ package com.booking.service;
 import com.booking.config.BookingProperties;
 import com.booking.domain.Booking;
 import com.booking.domain.BookingStatus;
-import com.booking.domain.OutboxEvent;
 import com.booking.domain.Room;
 import com.booking.repository.BookingRepository;
 import com.booking.repository.RoomRepository;
@@ -16,14 +15,11 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import tools.jackson.databind.ObjectMapper;
 
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -38,18 +34,15 @@ public class BookingService {
     private final RoomRepository roomRepository;
     private final BookingProperties properties;
     private final Clock clock;
-    private final ObjectMapper objectMapper;
 
     public BookingService(BookingRepository bookingRepository,
                           RoomRepository roomRepository,
                           BookingProperties properties,
-                          Clock clock,
-                          ObjectMapper objectMapper) {
+                          Clock clock) {
         this.bookingRepository = bookingRepository;
         this.roomRepository = roomRepository;
         this.properties = properties;
         this.clock = clock;
-        this.objectMapper = objectMapper;
     }
 
     /**
@@ -114,10 +107,7 @@ public class BookingService {
         }
         Booking booking = new Booking(room, organizerId, title.trim(), startsAt, endsAt, confirmationDeadline);
         booking.setTimestamps(now);
-        booking = bookingRepository.save(booking);
-
-        publishOutboxEvent(booking, "BOOKING_CREATED");
-        return booking;
+        return bookingRepository.save(booking);
     }
 
     /**
@@ -152,13 +142,8 @@ public class BookingService {
     @Transactional
     public Booking confirm(UUID bookingId) {
         Booking booking = find(bookingId);
-        boolean alreadyConfirmed = booking.getStatus() == BookingStatus.CONFIRMED;
         booking.confirm(clock.instant());
-        Booking saved = bookingRepository.save(booking);
-        if (!alreadyConfirmed) {
-            publishOutboxEvent(saved, "BOOKING_CONFIRMED");
-        }
-        return saved;
+        return bookingRepository.save(booking);
     }
 
     /**
@@ -169,9 +154,7 @@ public class BookingService {
     public Booking cancel(UUID bookingId) {
         Booking booking = find(bookingId);
         booking.cancel();
-        Booking saved = bookingRepository.save(booking);
-        publishOutboxEvent(saved, "BOOKING_CANCELLED");
-        return saved;
+        return bookingRepository.save(booking);
     }
 
     /**
@@ -184,7 +167,6 @@ public class BookingService {
         List<Booking> overdue = bookingRepository.findExpiredPending(now);
         for (Booking booking : overdue) {
             booking.expire();
-            publishOutboxEvent(booking, "BOOKING_EXPIRED");
         }
         if (!overdue.isEmpty()) {
             log.info("Expired {} overdue bookings", overdue.size());
@@ -195,24 +177,6 @@ public class BookingService {
     private Booking find(UUID bookingId) {
         return bookingRepository.findById(bookingId)
                 .orElseThrow(() -> ApiExceptions.notFound("Booking %s not found".formatted(bookingId)));
-    }
-
-    private void publishOutboxEvent(Booking booking, String eventType) {
-        try {
-            Map<String, Object> payload = new HashMap<>();
-            payload.put("bookingId", booking.getId());
-            payload.put("roomId", booking.getRoomId());
-            payload.put("organizerId", booking.getOrganizerId());
-            payload.put("status", booking.getStatus().name());
-            payload.put("startsAt", booking.getStartsAt().toString());
-            payload.put("endsAt", booking.getEndsAt().toString());
-            String json = objectMapper.writeValueAsString(payload);
-            Instant now = clock.instant();
-        } catch (Exception e) {
-            // Outbox write must never break the main flow; log and continue.
-            // Jackson 3 throws the unchecked JacksonException, covered here too.
-            log.warn("Failed to serialize outbox payload for booking {}", booking.getId(), e);
-        }
     }
 
     private static int clampSize(int size) {

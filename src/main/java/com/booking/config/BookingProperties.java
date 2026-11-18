@@ -12,9 +12,6 @@ import java.time.Duration;
  *                               deadline is placed
  * @param minLeadTime            how far in the future a booking must start
  * @param expirySweepInterval    how often the expiry sweep runs
- * @param outboxPollInterval     how often the outbox publisher runs
- * @param outboxRetryDelay       delay before the next outbox publish attempt
- * @param outboxMaxAttempts      maximum outbox publish attempts
  * @param bookingRateLimit       maximum bookings one organizer may create per
  *                               rateLimitWindow
  * @param rateLimitWindow        sliding window for the booking rate limit
@@ -26,9 +23,6 @@ public record BookingProperties(
         Duration confirmationWindow,
         Duration minLeadTime,
         Duration expirySweepInterval,
-        Duration outboxPollInterval,
-        Duration outboxRetryDelay,
-        int outboxMaxAttempts,
         int bookingRateLimit,
         Duration rateLimitWindow,
         int statisticsDaysBack) {
@@ -45,15 +39,6 @@ public record BookingProperties(
         }
         if (expirySweepInterval == null) {
             expirySweepInterval = Duration.ofMinutes(1);
-        }
-        if (outboxPollInterval == null) {
-            outboxPollInterval = Duration.ofSeconds(30);
-        }
-        if (outboxRetryDelay == null) {
-            outboxRetryDelay = Duration.ofMinutes(2);
-        }
-        if (outboxMaxAttempts <= 0) {
-            outboxMaxAttempts = 10;
         }
         if (bookingRateLimit <= 0) {
             bookingRateLimit = 20;

@@ -22,7 +22,7 @@
 
         <!--
             Versions NOT managed by the Spring Boot 4 BOM - pinned explicitly here.
-            Everything else (Flyway, PostgreSQL JDBC, Hibernate, spring-kafka,
+            Everything else (Flyway, PostgreSQL JDBC, Hibernate,
             Testcontainers, micrometer, ...) is managed by spring-boot-dependencies 4.1.2.
         -->
         <springdoc-openapi.version>3.2.0</springdoc-openapi.version>
@@ -54,12 +54,6 @@
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-security-oauth2-resource-server</artifactId>
-        </dependency>
-
-        <!-- Spring Kafka (new Boot 4 starter name; spring-kafka 4.1.x managed by Boot BOM) -->
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-kafka</artifactId>
         </dependency>
 
         <!-- Flyway (12.4.x managed by Boot BOM) + PostgreSQL dialect module -->

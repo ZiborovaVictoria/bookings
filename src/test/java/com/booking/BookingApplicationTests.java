@@ -16,7 +16,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * Stage 1 compatibility smoke test.
  * Verifies that the full stack (Spring Boot 4 + MVC + JPA/Hibernate + Security
- * (permit-all) + Kafka + Flyway + PostgreSQL + Springdoc + Resilience4j)
+ * (permit-all) + Flyway + PostgreSQL + Springdoc + Resilience4j)
  * starts and serves the OpenAPI contract on Java 25.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -41,8 +41,6 @@ class BookingApplicationTests {
         // - DispatcherServlet (Spring MVC)
         // - Hibernate 7.x via Spring Data JPA
         // - Spring Security with a permit-all filter chain (authentication disabled)
-        // - spring-kafka 4.x on the classpath (compilation-verified; KafkaAutoConfiguration
-        //   is excluded in the spike because no broker is available)
         // - Flyway + PostgreSQL Testcontainer via @ServiceConnection
         // - Springdoc OpenAPI + Resilience4j on the classpath
     }
