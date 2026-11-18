@@ -48,8 +48,7 @@ public class RoomService {
 
     @Transactional(readOnly = true)
     public Room get(UUID roomId) {
-        return roomRepository.findById(roomId)
-                .orElseThrow(() -> ApiExceptions.notFound("Room %s not found".formatted(roomId)));
+        return findRoom(roomId);
     }
 
     @Transactional(readOnly = true)
@@ -62,10 +61,15 @@ public class RoomService {
     /**
      * Partial update. When {@code expectedVersion} is provided it must match the
      * current room version, otherwise a 409 conflict is raised (optimistic locking).
+     * <p>
+     * Loads the room via the private {@link #findRoom(UUID)} helper instead of
+     * the public {@code get()}: a self-invocation would bypass the Spring proxy
+     * and silently drop {@code get()}'s {@code @Transactional(readOnly = true)}
+     * semantics.
      */
     @Transactional
     public Room update(UUID roomId, String name, Integer capacity, String location, Long expectedVersion) {
-        Room room = get(roomId);
+        Room room = findRoom(roomId);
         if (expectedVersion != null && expectedVersion != room.getVersion()) {
             throw ApiExceptions.concurrentModification(
                     "Room %s was modified concurrently (expected version %d, current %d)"
@@ -85,10 +89,13 @@ public class RoomService {
     /**
      * Deactivates the room. Idempotent: disabling an already DISABLED room is a
      * no-op. History (bookings, statistics, audit) is preserved.
+     * <p>
+     * Uses the private {@link #findRoom(UUID)} helper for the same
+     * self-invocation reason as {@link #update}.
      */
     @Transactional
     public Room disable(UUID roomId) {
-        Room room = get(roomId);
+        Room room = findRoom(roomId);
         room.disable();
         room.touch(clock.instant());
         return roomRepository.save(room);
@@ -103,6 +110,18 @@ public class RoomService {
         validateInterval(startsAt, endsAt);
         validateCapacity(capacity);
         return roomRepository.findAvailable(startsAt, endsAt, capacity);
+    }
+
+    /**
+     * Non-transactional lookup helper shared by {@code get()}, {@code update()}
+     * and {@code disable()}. Deliberately NOT annotated with
+     * {@code @Transactional}: Spring AOP proxies never intercept private or
+     * internal this- calls, so an annotation here would be dead code. Callers
+     * that need a transaction declare it on their own public entry point.
+     */
+    private Room findRoom(UUID roomId) {
+        return roomRepository.findById(roomId)
+                .orElseThrow(() -> ApiExceptions.notFound("Room %s not found".formatted(roomId)));
     }
 
     private static void validateName(String name) {

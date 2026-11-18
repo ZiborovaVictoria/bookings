@@ -69,21 +69,41 @@ public class StatisticsService {
     /**
      * Recalculates statistics for all rooms over the configured look-back
      * window ending today (UTC). Returns the number of recalculated rows.
+     * <p>
+     * Transactional entry point #1. The heavy lifting lives in the
+     * non-transactional {@link #doRecalculate(UUID, LocalDate, LocalDate)}
+     * helper: calling the other public {@code recalculate} overload from here
+     * would be a self-invocation that bypasses the Spring proxy and silently
+     * drops the inner {@code @Transactional} semantics.
      */
     @Transactional
     public int recalculate() {
         Instant now = clock.instant();
         LocalDate today = LocalDate.ofInstant(now, ZoneOffset.UTC);
         LocalDate from = today.minusDays(properties.statisticsDaysBack());
-        return recalculate(null, from, today);
+        return doRecalculate(null, from, today);
     }
 
     /**
      * Recalculates statistics for one room (or all rooms when roomId is null)
      * over [from, to] inclusive, in UTC days.
+     * <p>
+     * Transactional entry point #2. Delegates to the shared private helper so
+     * this method never self-invokes another {@code @Transactional} method.
      */
     @Transactional
     public int recalculate(UUID roomId, LocalDate from, LocalDate to) {
+        return doRecalculate(roomId, from, to);
+    }
+
+    /**
+     * Shared implementation for both public {@code recalculate} overloads.
+     * Deliberately NOT annotated with {@code @Transactional}: Spring AOP
+     * proxies never intercept private (or internal this-) calls, so a
+     * transaction annotation here would be dead code. Each public entry point
+     * opens its own transaction via the proxy before reaching this method.
+     */
+    private int doRecalculate(UUID roomId, LocalDate from, LocalDate to) {
         List<Room> rooms = roomId != null
                 ? List.of(roomRepository.findById(roomId)
                         .orElseThrow(() -> ApiExceptions.notFound("Room %s not found".formatted(roomId))))
