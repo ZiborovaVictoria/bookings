@@ -22,11 +22,13 @@ import com.booking.service.StatisticsService;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureRestTestClient;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.web.servlet.client.RestTestClient;
 import org.springframework.web.client.RestClientResponseException;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
@@ -66,6 +68,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = "booking.booking-rate-limit=3")
+@AutoConfigureRestTestClient
 @Testcontainers
 class BookingApiIntegrationTest {
 
@@ -84,6 +87,9 @@ class BookingApiIntegrationTest {
 
     @Autowired
     StatisticsService statisticsService;
+
+    @Autowired
+    RestTestClient restTestClient;
 
     // ------------------------------------------------------------------
     // Rooms
@@ -649,6 +655,195 @@ class BookingApiIntegrationTest {
         Failure missing = expectFailure(apiClient, () ->
                 statistics(apiClient).getRoomStatistics(UUID.randomUUID(), fromDay, toDay));
         assertProblem(missing, 404, "NOT_FOUND");
+    }
+
+    @Test
+    void availableRoomsWithoutCapacityParamReturnsAllSizes() {
+        // Regression: capacity is optional in the contract; a missing value
+        // must not unbox to a NullPointerException (500).
+        ApiClient apiClient = client();
+        RoomResponse tiny = createRoom("No-cap tiny " + UUID.randomUUID(), 2);
+        RoomResponse big = createRoom("No-cap big " + UUID.randomUUID(), 25);
+
+        List<RoomResponse> available = rooms(apiClient).findAvailableRooms(tomorrowAt(10), tomorrowAt(11), null);
+        assertThat(available).extracting(RoomResponse::getId).contains(tiny.getId(), big.getId());
+    }
+
+    @Test
+    void bookingForMissingRoomAndMissingBookingReturn404() {
+        ApiClient apiClient = client();
+
+        Failure missingRoom = expectFailure(apiClient, () ->
+                bookings(apiClient).createBooking(new CreateBookingRequest()
+                        .roomId(UUID.randomUUID()).organizerId("user-" + UUID.randomUUID()).title("Ghost room")
+                        .startsAt(tomorrowAt(9)).endsAt(tomorrowAt(10))));
+        assertProblem(missingRoom, 404, "NOT_FOUND");
+
+        UUID ghost = UUID.randomUUID();
+        Failure confirmMissing = expectFailure(apiClient, () -> bookings(apiClient).confirmBooking(ghost));
+        assertProblem(confirmMissing, 404, "NOT_FOUND");
+
+        Failure cancelMissing = expectFailure(apiClient, () -> bookings(apiClient).cancelBooking(ghost));
+        assertProblem(cancelMissing, 404, "NOT_FOUND");
+    }
+
+    @Test
+    void searchBookingsWithDateFilters() {
+        RoomResponse room = createRoom("Search dates " + UUID.randomUUID(), 8);
+        ApiClient apiClient = client();
+
+        BookingResponse early = bookings(apiClient).createBooking(new CreateBookingRequest()
+                .roomId(room.getId()).organizerId("user-" + UUID.randomUUID()).title("Early")
+                .startsAt(tomorrowAt(9)).endsAt(tomorrowAt(10)));
+        BookingResponse late = bookings(apiClient).createBooking(new CreateBookingRequest()
+                .roomId(room.getId()).organizerId("user-" + UUID.randomUUID()).title("Late")
+                .startsAt(tomorrowAt(15)).endsAt(tomorrowAt(16)));
+
+        // from/to filter on startsAt.
+        BookingPage onlyLate = bookings(apiClient).searchBookings(room.getId(), null,
+                tomorrowAt(14), tomorrowAt(17), null, null);
+        assertThat(onlyLate.getItems()).extracting(BookingResponse::getId).containsExactly(late.getId());
+
+        BookingPage onlyEarly = bookings(apiClient).searchBookings(room.getId(), null,
+                tomorrowAt(8), tomorrowAt(11), null, null);
+        assertThat(onlyEarly.getItems()).extracting(BookingResponse::getId).containsExactly(early.getId());
+
+        // A window that contains neither booking.
+        assertThat(bookings(apiClient).searchBookings(room.getId(), null,
+                tomorrowAt(12), tomorrowAt(13), null, null).getItems()).isEmpty();
+    }
+
+    @Test
+    void paginationBoundsAreEnforced() {
+        RoomResponse room = createRoom("Paging " + UUID.randomUUID(), 8);
+        ApiClient apiClient = client();
+
+        // size=0 violates the contract (size minimum is 1) -> 400 from the
+        // built-in method validation, mapped to the problem+json contract.
+        Failure zeroSize = expectFailure(apiClient, () ->
+                bookings(apiClient).searchBookings(room.getId(), null, null, null, null, 0));
+        assertProblem(zeroSize, 400, "VALIDATION_FAILED");
+
+        // size=150 passes the contract maximum (200) but the service clamps
+        // the effective page size to 100.
+        BookingPage clamped = bookings(apiClient).searchBookings(room.getId(), null, null, null, null, 150);
+        assertThat(clamped.getSize()).isEqualTo(100);
+    }
+
+    @Test
+    void statisticsInvertedRangeRejected() {
+        ApiClient apiClient = client();
+        RoomResponse room = createRoom("Stats range " + UUID.randomUUID(), 6);
+
+        // from/to are required by the contract, so the generated client refuses
+        // to send a call without them; the service-level default window
+        // ([today-30, today]) is only reachable through internal service calls.
+        // from after to -> 400.
+        LocalDate day = LocalDate.now(ZoneOffset.UTC);
+        Failure inverted = expectFailure(apiClient, () ->
+                statistics(apiClient).getRoomStatistics(room.getId(), day.plusDays(2), day));
+        assertProblem(inverted, 400, "VALIDATION_FAILED");
+    }
+
+    @Test
+    void confirmingCancelledBookingConflicts() {
+        RoomResponse room = createRoom("Cancelled confirm " + UUID.randomUUID(), 6);
+        ApiClient apiClient = client();
+
+        BookingResponse booking = bookings(apiClient).createBooking(new CreateBookingRequest()
+                .roomId(room.getId()).organizerId("user-" + UUID.randomUUID()).title("Cancel then confirm")
+                .startsAt(tomorrowAt(9)).endsAt(tomorrowAt(10)));
+        bookings(apiClient).cancelBooking(booking.getId());
+
+        Failure conflict = expectFailure(apiClient, () -> bookings(apiClient).confirmBooking(booking.getId()));
+        assertProblem(conflict, 409, "BOOKING_CONFLICT");
+    }
+
+    /**
+     * Raw HTTP checks for the framework-level error handlers that the generated
+     * client cannot trigger: malformed JSON bodies, malformed path variables
+     * and unknown paths must all return the problem+json contract.
+     */
+    @Test
+    void malformedJsonBadUuidAndUnknownPathAreHandled() {
+        // Malformed JSON body -> 400 (HttpMessageNotReadableException).
+        restTestClient.post().uri("/api/v1/bookings")
+                .contentType(MediaType.APPLICATION_JSON)
+                .body("{not valid json")
+                .exchange()
+                .expectStatus().isBadRequest()
+                .expectBody()
+                .jsonPath("$.code").isEqualTo("VALIDATION_FAILED")
+                .jsonPath("$.traceId").isNotEmpty();
+
+        // Malformed UUID path variable -> 400 (MethodArgumentTypeMismatchException).
+        restTestClient.get().uri("/api/v1/rooms/not-a-uuid")
+                .exchange()
+                .expectStatus().isBadRequest()
+                .expectBody()
+                .jsonPath("$.code").isEqualTo("VALIDATION_FAILED");
+
+        // Unknown path -> 404 (NoResourceFoundException).
+        restTestClient.get().uri("/api/v1/definitely-not-a-path")
+                .exchange()
+                .expectStatus().isNotFound()
+                .expectBody()
+                .jsonPath("$.code").isEqualTo("NOT_FOUND");
+    }
+
+    @Test
+    void auditTrailRecordsBusinessActions() {
+        ApiClient apiClient = client();
+        RoomResponse room = rooms(apiClient).createRoom(
+                new CreateRoomRequest().name("Audited " + UUID.randomUUID()).capacity(5).location("Floor 1"));
+        String organizerId = "user-" + UUID.randomUUID();
+        BookingResponse booking = bookings(apiClient).createBooking(new CreateBookingRequest()
+                .roomId(room.getId()).organizerId(organizerId).title("Audited meeting")
+                .startsAt(tomorrowAt(9)).endsAt(tomorrowAt(10)));
+        bookings(apiClient).confirmBooking(booking.getId());
+        bookings(apiClient).cancelBooking(booking.getId());
+
+        List<String> roomActions = jdbcTemplate.queryForList(
+                "SELECT action FROM audit_log WHERE entity_id = ?", String.class, room.getId().toString());
+        assertThat(roomActions).containsExactly("ROOM_CREATED");
+
+        List<String> bookingActions = jdbcTemplate.queryForList(
+                "SELECT action FROM audit_log WHERE entity_id = ?", String.class, booking.getId().toString());
+        assertThat(bookingActions).containsExactlyInAnyOrder(
+                "BOOKING_CREATED", "BOOKING_CONFIRMED", "BOOKING_CANCELLED");
+
+        String actor = jdbcTemplate.queryForObject(
+                "SELECT actor_id FROM audit_log WHERE entity_id = ? AND action = 'BOOKING_CREATED'",
+                String.class, booking.getId().toString());
+        assertThat(actor).isEqualTo(organizerId);
+    }
+
+    /**
+     * Rollback requirement: when a booking attempt fails, no partial business
+     * change remains - exactly one booking row exists and the failed creation
+     * wrote no audit entry.
+     */
+    @Test
+    void failedOverlappingCreationLeavesNoPartialState() {
+        ApiClient apiClient = client();
+        RoomResponse room = createRoom("Rollback " + UUID.randomUUID(), 6);
+        bookings(apiClient).createBooking(new CreateBookingRequest()
+                .roomId(room.getId()).organizerId("user-" + UUID.randomUUID()).title("Original")
+                .startsAt(tomorrowAt(9)).endsAt(tomorrowAt(10)));
+
+        Failure conflict = expectFailure(apiClient, () ->
+                bookings(apiClient).createBooking(new CreateBookingRequest()
+                        .roomId(room.getId()).organizerId("user-" + UUID.randomUUID()).title("Conflicting")
+                        .startsAt(tomorrowAt(9, 30)).endsAt(tomorrowAt(11))));
+        assertProblem(conflict, 409, "BOOKING_CONFLICT");
+
+        Integer bookingCount = jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM bookings WHERE room_id = ?", Integer.class, room.getId());
+        assertThat(bookingCount).isEqualTo(1);
+
+        Integer auditRows = jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM audit_log WHERE entity_id = ?", Integer.class, room.getId().toString());
+        assertThat(auditRows).isEqualTo(1); // only ROOM_CREATED; the failed create wrote nothing
     }
 
     // ------------------------------------------------------------------

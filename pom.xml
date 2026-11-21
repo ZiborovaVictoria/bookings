@@ -29,6 +29,9 @@
         <resilience4j.version>2.4.0</resilience4j.version>
         <openapi-generator.version>7.27.0</openapi-generator.version>
         <maven-enforcer-plugin.version>3.7.0</maven-enforcer-plugin.version>
+        <!-- JaCoCo plugin version: not part of spring-boot-dependencies (which
+             manages dependencies only); pinned explicitly for reproducibility. -->
+        <jacoco.version>0.8.13</jacoco.version>
     </properties>
 
     <dependencies>
@@ -231,6 +234,44 @@
                         </configuration>
                     </execution>
                 </executions>
+            </plugin>
+
+            <!-- JaCoCo: code coverage.
+                 prepare-agent attaches the JaCoCo Java agent to the test JVM
+                 (surefire forks a JVM, so the agent must be prepared before the
+                 test phase); report generates target/site/jacoco/index.html after
+                 the tests run. Generated OpenAPI server/client code is excluded
+                 from the report - only hand-written code is measured. -->
+            <plugin>
+                <groupId>org.jacoco</groupId>
+                <artifactId>jacoco-maven-plugin</artifactId>
+                <version>${jacoco.version}</version>
+                <executions>
+                    <execution>
+                        <id>prepare-agent</id>
+                        <goals>
+                            <goal>prepare-agent</goal>
+                        </goals>
+                    </execution>
+                    <execution>
+                        <id>report</id>
+                        <phase>test</phase>
+                        <goals>
+                            <goal>report</goal>
+                        </goals>
+                    </execution>
+                </executions>
+                <configuration>
+                    <excludes>
+                        <!-- OpenAPI Generator output (com.booking.api.*, com.booking.client.*,
+                             org.openapitools.configuration.EnumConverterConfiguration) -->
+                        <exclude>**/com/booking/api/**</exclude>
+                        <exclude>**/com/booking/client/**</exclude>
+                        <exclude>**/org/openapitools/**</exclude>
+                        <!-- Spring Boot main class: trivial bootstrap, no logic to cover -->
+                        <exclude>**/com/booking/BookingApplication.*</exclude>
+                    </excludes>
+                </configuration>
             </plugin>
 
             <!-- Registers the generated sources with the Maven model explicitly.

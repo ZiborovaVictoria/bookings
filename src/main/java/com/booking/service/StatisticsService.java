@@ -18,7 +18,6 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
@@ -90,9 +89,13 @@ public class StatisticsService {
      * <p>
      * Transactional entry point #2. Delegates to the shared private helper so
      * this method never self-invokes another {@code @Transactional} method.
+     * An inverted range is rejected for consistency with {@link #get(UUID, LocalDate, LocalDate)}.
      */
     @Transactional
     public int recalculate(UUID roomId, LocalDate from, LocalDate to) {
+        if (from != null && to != null && from.isAfter(to)) {
+            throw ApiExceptions.validation("from must not be after to");
+        }
         return doRecalculate(roomId, from, to);
     }
 
@@ -141,23 +144,5 @@ public class StatisticsService {
             }
         }
         return rows;
-    }
-
-    /**
-     * Builds an empty statistics list covering every day in [from, to] - used
-     * to return zero-filled days when no data exists.
-     */
-    public List<RoomStatistics> zeroFilled(UUID roomId, LocalDate from, LocalDate to) {
-        List<RoomStatistics> existing = statisticsRepository
-                .findByRoomIdAndDayBetweenOrderByDayAsc(roomId, from, to);
-        List<RoomStatistics> result = new ArrayList<>();
-        for (LocalDate day = from; !day.isAfter(to); day = day.plusDays(1)) {
-            LocalDate d = day;
-            result.add(existing.stream()
-                    .filter(s -> s.getDay().equals(d))
-                    .findFirst()
-                    .orElseGet(() -> new RoomStatistics(roomId, d)));
-        }
-        return result;
     }
 }

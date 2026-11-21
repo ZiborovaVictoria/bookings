@@ -10,6 +10,7 @@ import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
@@ -36,6 +37,40 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ProblemJson> handleValidation(MethodArgumentNotValidException ex) {
         String details = ex.getBindingResult().getFieldErrors().stream()
                 .map(fe -> fe.getField() + ": " + fe.getDefaultMessage())
+                .collect(Collectors.joining("; "));
+        return build(HttpStatus.BAD_REQUEST, ErrorCode.VALIDATION_FAILED,
+                details.isBlank() ? "Validation failed" : details);
+    }
+
+    /**
+     * Built-in method validation (Spring 6.1+): the generated API interfaces are
+     * annotated with {@code @Validated} and their query parameters carry
+     * {@code @Min}/{@code @Max} constraints. Violations surface as
+     * {@link HandlerMethodValidationException}; without this handler they would
+     * fall through to the catch-all and be reported as 500 instead of 400.
+     */
+    @ExceptionHandler(HandlerMethodValidationException.class)
+    public ResponseEntity<ProblemJson> handleMethodValidation(HandlerMethodValidationException ex) {
+        String details = ex.getParameterValidationResults().stream()
+                .flatMap(result -> {
+                    String name = result.getMethodParameter().getParameterName();
+                    return result.getResolvableErrors().stream()
+                            .map(error -> (name != null ? name : "parameter") + ": "
+                                    + (error.getDefaultMessage() != null ? error.getDefaultMessage() : "invalid value"));
+                })
+                .collect(Collectors.joining("; "));
+        return build(HttpStatus.BAD_REQUEST, ErrorCode.VALIDATION_FAILED,
+                details.isBlank() ? "Validation failed" : details);
+    }
+
+    @ExceptionHandler(jakarta.validation.ConstraintViolationException.class)
+    public ResponseEntity<ProblemJson> handleConstraintViolation(jakarta.validation.ConstraintViolationException ex) {
+        String details = ex.getConstraintViolations().stream()
+                .map(violation -> {
+                    String path = violation.getPropertyPath().toString();
+                    String name = path.contains(".") ? path.substring(path.lastIndexOf('.') + 1) : path;
+                    return name + ": " + violation.getMessage();
+                })
                 .collect(Collectors.joining("; "));
         return build(HttpStatus.BAD_REQUEST, ErrorCode.VALIDATION_FAILED,
                 details.isBlank() ? "Validation failed" : details);

@@ -88,10 +88,13 @@ public class RoomController implements RoomsApi {
     public ResponseEntity<List<RoomResponse>> findAvailableRooms(java.time.OffsetDateTime startsAt,
                                                                  java.time.OffsetDateTime endsAt,
                                                                  Integer capacity) {
+        // The contract declares capacity as optional; a missing value means
+        // "no minimum capacity" (0). Passing the Integer straight into the
+        // int parameter would auto-unbox null to a NullPointerException (500).
         List<RoomResponse> rooms = roomService.findAvailable(
                         DtoMappers.toInstant(startsAt),
                         DtoMappers.toInstant(endsAt),
-                        capacity)
+                        capacity == null ? 0 : capacity)
                 .stream()
                 .map(DtoMappers::toDto)
                 .toList();

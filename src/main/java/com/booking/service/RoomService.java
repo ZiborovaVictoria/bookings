@@ -104,11 +104,19 @@ public class RoomService {
     /**
      * ACTIVE rooms with capacity >= the requested capacity, free for the whole
      * half-open interval [startsAt, endsAt).
+     * <p>
+     * The contract declares the capacity query parameter as optional; the web
+     * layer maps a missing value to 0, which here means "no minimum capacity"
+     * (every room has capacity >= 1, so the repository's
+     * {@code capacity >= 0} predicate matches all rooms). Negative values are
+     * still rejected.
      */
     @Transactional(readOnly = true)
     public List<Room> findAvailable(Instant startsAt, Instant endsAt, int capacity) {
         validateInterval(startsAt, endsAt);
-        validateCapacity(capacity);
+        if (capacity < 0) {
+            throw ApiExceptions.validation("Room capacity must be greater than zero");
+        }
         return roomRepository.findAvailable(startsAt, endsAt, capacity);
     }
 
