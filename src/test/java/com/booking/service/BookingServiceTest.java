@@ -315,11 +315,32 @@ class BookingServiceTest {
         booking.confirm(NOW);
         UUID bookingId = UUID.randomUUID();
         when(bookingRepository.findById(bookingId)).thenReturn(Optional.of(booking));
+
+        com.booking.domain.BookingResult result = service.confirm(bookingId);
+
+        // Idempotent re-confirmation yields AlreadyConfirmed and saves nothing.
+        assertThat(result).isInstanceOf(com.booking.domain.BookingResult.AlreadyConfirmed.class);
+        verify(bookingRepository, never()).save(any());
+    }
+
+    @Test
+    void confirmOfPendingBookingReturnsConfirmedResultWithRecordPattern() {
+        Booking booking = new Booking(activeRoom(), "user-1", "Title",
+                NOW.plus(1, ChronoUnit.DAYS), NOW.plus(1, ChronoUnit.DAYS).plusSeconds(3600), NOW);
+        booking.setTimestamps(NOW);
+        UUID bookingId = UUID.randomUUID();
+        when(bookingRepository.findById(bookingId)).thenReturn(Optional.of(booking));
         when(bookingRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
 
-        Booking result = service.confirm(bookingId);
+        com.booking.domain.BookingResult result = service.confirm(bookingId);
 
-        assertThat(result.getStatus()).isEqualTo(BookingStatus.CONFIRMED);
+        // Record pattern deconstruction of the sealed result (section 12).
+        if (result instanceof com.booking.domain.BookingResult.Confirmed(Booking b, Instant at)) {
+            assertThat(b).isSameAs(booking);
+            assertThat(at).isEqualTo(NOW);
+        } else {
+            throw new AssertionError("Expected Confirmed, got " + result);
+        }
         verify(bookingRepository).save(booking);
     }
 
@@ -361,9 +382,22 @@ class BookingServiceTest {
         when(bookingRepository.findById(bookingId)).thenReturn(Optional.of(booking));
         when(bookingRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
 
-        assertThat(service.cancel(bookingId).getStatus()).isEqualTo(BookingStatus.CANCELLED);
-        assertThat(service.cancel(bookingId).getStatus()).isEqualTo(BookingStatus.CANCELLED);
-        verify(bookingRepository, org.mockito.Mockito.times(2)).save(booking);
+        com.booking.domain.BookingResult first = service.cancel(bookingId);
+        com.booking.domain.BookingResult second = service.cancel(bookingId);
+
+        // Record patterns deconstruct the sealed results (section 12).
+        if (first instanceof com.booking.domain.BookingResult.Cancelled(Booking b, boolean fresh)) {
+            assertThat(b).isSameAs(booking);
+            assertThat(fresh).isFalse();
+        } else {
+            throw new AssertionError("Expected fresh Cancelled, got " + first);
+        }
+        if (second instanceof com.booking.domain.BookingResult.Cancelled(_, boolean repeated)) {
+            assertThat(repeated).isTrue();
+        } else {
+            throw new AssertionError("Expected idempotent Cancelled, got " + second);
+        }
+        verify(bookingRepository, org.mockito.Mockito.times(1)).save(booking);
     }
 
     @Test
@@ -377,6 +411,55 @@ class BookingServiceTest {
 
         assertThatThrownBy(() -> service.cancel(bookingId))
                 .isInstanceOf(IllegalStateException.class);
+    }
+
+    // ------------------------------------------------------------------
+    // command record (section 12: records for command DTOs)
+    // ------------------------------------------------------------------
+
+    @Test
+    void commandRecordValidatesInputInCompactConstructor() {
+        Room room = activeRoom();
+        Instant startsAt = NOW.plus(1, ChronoUnit.DAYS);
+
+        assertThatThrownBy(() -> new BookingCommand(room, " ", "Title",
+                startsAt, startsAt.plusSeconds(3600), Duration.ofHours(8), Duration.ZERO))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new BookingCommand(room, "user-1", "  ",
+                startsAt, startsAt.plusSeconds(3600), Duration.ofHours(8), Duration.ZERO))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void commandRecordCreateAppliesSameBookingRules() {
+        Room room = activeRoom();
+        when(roomRepository.lockByIdForUpdate(any())).thenReturn(Optional.of(room));
+        when(bookingRepository.findOverlapping(any(), any(), any())).thenReturn(List.of());
+        when(bookingRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        Instant startsAt = NOW.plus(1, ChronoUnit.DAYS);
+
+        BookingCommand command = new BookingCommand(room, "user-1", "  Trimmed command  ",
+                startsAt, startsAt.plus(2, ChronoUnit.HOURS), Duration.ofHours(8), Duration.ZERO);
+
+        Booking booking = service.create(command);
+
+        assertThat(booking.getTitle()).isEqualTo("Trimmed command");
+        assertThat(booking.getStatus()).isEqualTo(BookingStatus.PENDING);
+        assertThat(booking.getConfirmationDeadline()).isEqualTo(startsAt.minus(Duration.ofHours(1)));
+        verify(bookingRepository).save(booking);
+    }
+
+    @Test
+    void commandRecordCreateRejectsTooLongDuration() {
+        Room room = activeRoom();
+        Instant startsAt = NOW.plus(1, ChronoUnit.DAYS);
+
+        BookingCommand command = new BookingCommand(room, "user-1", "Marathon",
+                startsAt, startsAt.plus(Duration.ofHours(9)), Duration.ofHours(8), Duration.ZERO);
+
+        assertThatThrownBy(() -> service.create(command))
+                .isInstanceOf(ApiException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.VALIDATION_FAILED);
     }
 
     // ------------------------------------------------------------------

@@ -6,6 +6,7 @@ import com.booking.api.model.BookingResponse;
 import com.booking.api.model.BookingStatus;
 import com.booking.api.model.CreateBookingRequest;
 import com.booking.domain.Booking;
+import com.booking.domain.BookingResult;
 import com.booking.service.AuditService;
 import com.booking.service.BookingService;
 import org.springframework.data.domain.Page;
@@ -71,15 +72,38 @@ public class BookingController implements BookingsApi {
 
     @Override
     public ResponseEntity<BookingResponse> confirmBooking(UUID bookingId) {
-        Booking booking = bookingService.confirm(bookingId);
-        auditService.record(booking.getOrganizerId(), "BOOKING_CONFIRMED", "BOOKING", booking.getId(), Map.of());
-        return ResponseEntity.ok(DtoMappers.toDto(booking));
+        BookingResult result = bookingService.confirm(bookingId);
+        // Pattern matching for switch converts the sealed domain result to the
+        // HTTP response + audit event
+        return switch (result) {
+            case BookingResult.Confirmed(Booking b, _) -> {
+                auditService.record(b.getOrganizerId(), "BOOKING_CONFIRMED", "BOOKING", b.getId(), Map.of());
+                yield ResponseEntity.ok(DtoMappers.toDto(b));
+            }
+            case BookingResult.AlreadyConfirmed(Booking b) -> ResponseEntity.ok(DtoMappers.toDto(b));
+            case BookingResult.Created unused -> throw new IllegalStateException(
+                    "Unexpected creation result while confirming " + unused.booking().getId());
+            case BookingResult.Cancelled unused -> throw new IllegalStateException(
+                    "Unexpected cancellation result while confirming " + unused.booking().getId());
+        };
     }
 
     @Override
     public ResponseEntity<BookingResponse> cancelBooking(UUID bookingId) {
-        Booking booking = bookingService.cancel(bookingId);
-        auditService.record(booking.getOrganizerId(), "BOOKING_CANCELLED", "BOOKING", booking.getId(), Map.of());
-        return ResponseEntity.ok(DtoMappers.toDto(booking));
+        BookingResult result = bookingService.cancel(bookingId);
+        return switch (result) {
+            case BookingResult.Cancelled(Booking b, boolean idempotent) -> {
+                if (!idempotent) {
+                    auditService.record(b.getOrganizerId(), "BOOKING_CANCELLED", "BOOKING", b.getId(), Map.of());
+                }
+                yield ResponseEntity.ok(DtoMappers.toDto(b));
+            }
+            case BookingResult.AlreadyConfirmed unused -> throw new IllegalStateException(
+                    "Unexpected confirmation result while cancelling " + unused.booking().getId());
+            case BookingResult.Created unused -> throw new IllegalStateException(
+                    "Unexpected creation result while cancelling " + unused.booking().getId());
+            case BookingResult.Confirmed unused -> throw new IllegalStateException(
+                    "Unexpected confirmation result while cancelling " + unused.booking().getId());
+        };
     }
 }

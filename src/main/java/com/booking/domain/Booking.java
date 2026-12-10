@@ -88,14 +88,16 @@ public class Booking {
     }
 
     /**
-     * Confirms the booking.
+     * Confirms the booking and reports the outcome as part of the sealed
+     * {@link BookingResult} model (section 12).
      * <p>
-     * Idempotent: confirming an already CONFIRMED booking is a no-op.
-     * Confirmation after the deadline is prohibited.
+     * Idempotent: confirming an already CONFIRMED booking yields
+     * {@link BookingResult.AlreadyConfirmed}. Confirmation after the deadline
+     * is prohibited.
      */
-    public void confirm(Instant now) {
+    public BookingResult confirm(Instant now) {
         if (status == BookingStatus.CONFIRMED) {
-            return; // idempotent re-confirmation
+            return new BookingResult.AlreadyConfirmed(this); // idempotent re-confirmation
         }
         if (status != BookingStatus.PENDING) {
             throw new IllegalStateException(
@@ -106,21 +108,23 @@ public class Booking {
                     "Confirmation deadline " + confirmationDeadline + " has passed");
         }
         this.status = BookingStatus.CONFIRMED;
+        return new BookingResult.Confirmed(this, now);
     }
 
     /**
      * Cancels the booking. Only meaningful from PENDING or CONFIRMED.
      * Cancelling releases the room slot.
      */
-    public void cancel() {
+    public BookingResult cancel() {
         if (status == BookingStatus.CANCELLED) {
-            return; // idempotent
+            return new BookingResult.Cancelled(this, true); // idempotent
         }
         if (status != BookingStatus.PENDING && status != BookingStatus.CONFIRMED) {
             throw new IllegalStateException(
                     "Booking in status " + status + " cannot be cancelled");
         }
         this.status = BookingStatus.CANCELLED;
+        return new BookingResult.Cancelled(this, false);
     }
 
     /**

@@ -2,6 +2,7 @@ package com.booking.service;
 
 import com.booking.config.BookingProperties;
 import com.booking.domain.Booking;
+import com.booking.domain.BookingResult;
 import com.booking.domain.BookingStatus;
 import com.booking.domain.Room;
 import com.booking.repository.BookingRepository;
@@ -111,6 +112,57 @@ public class BookingService {
     }
 
     /**
+     * Command-object variant of {@link #create}.
+     * The command carries the configured bounds, validation is
+     * identical.
+     */
+    @Transactional
+    public Booking create(BookingCommand command) {
+        Room room = command.room();
+        Instant startsAt = command.startsAt();
+        Instant endsAt = command.endsAt();
+        Instant now = clock.instant();
+
+        if (!startsAt.isBefore(endsAt)) {
+            throw ApiExceptions.validation("startsAt must be before endsAt");
+        }
+        if (!startsAt.isAfter(now)) {
+            throw ApiExceptions.validation("Past bookings are prohibited");
+        }
+        if (startsAt.isBefore(now.plus(command.minLeadTime()))) {
+            throw ApiExceptions.validation(
+                    "Booking must start at least %s in the future".formatted(command.minLeadTime()));
+        }
+        Duration duration = Duration.between(startsAt, endsAt);
+        if (duration.compareTo(command.maxDuration()) > 0) {
+            throw ApiExceptions.validation(
+                    "Booking duration must not exceed %s".formatted(command.maxDuration()));
+        }
+
+        Room locked = roomRepository.lockByIdForUpdate(room.getId())
+                .orElseThrow(() -> ApiExceptions.notFound("Room %s not found".formatted(room.getId())));
+        if (!locked.isActive()) {
+            throw ApiExceptions.bookingConflict(
+                    "Room %s is DISABLED and cannot be booked".formatted(room.getId()));
+        }
+
+        List<Booking> conflicts = bookingRepository.findOverlapping(room.getId(), startsAt, endsAt);
+        if (!conflicts.isEmpty()) {
+            throw ApiExceptions.bookingConflict(
+                    "Room %s is already booked for the requested interval".formatted(room.getId()));
+        }
+
+        Instant confirmationDeadline = startsAt.minus(properties.confirmationWindow());
+        if (!confirmationDeadline.isAfter(now)) {
+            confirmationDeadline = now.plus(Duration.ofMinutes(15));
+        }
+        Booking booking = new Booking(locked, command.organizerId(), command.title(),
+                startsAt, endsAt, confirmationDeadline);
+        booking.setTimestamps(now);
+        return bookingRepository.save(booking);
+    }
+
+    /**
      * Returns a booking by id. Authentication is currently disabled, so no
      * access rights are enforced.
      */
@@ -139,11 +191,29 @@ public class BookingService {
      * Confirms a booking. Idempotent for an already CONFIRMED booking;
      * confirmation after the deadline is prohibited.
      */
+    /**
+     * Confirms a booking and maps the sealed {@link BookingResult} outcome
+     * with a pattern-matching switch. Idempotent for an already
+     * CONFIRMED booking; confirmation after the deadline is prohibited.
+     */
     @Transactional
-    public Booking confirm(UUID bookingId) {
+    public BookingResult confirm(UUID bookingId) {
         Booking booking = find(bookingId);
-        booking.confirm(clock.instant());
-        return bookingRepository.save(booking);
+        BookingResult result = booking.confirm(clock.instant());
+        // Record pattern deconstruction: the compiler guarantees that every
+        // permitted BookingResult subtype is handled here.
+        return switch (result) {
+            case BookingResult.Confirmed(Booking b, Instant at) -> {
+                log.info("Booking {} confirmed at {}", b.getId(), at);
+                bookingRepository.save(b);
+                yield result;
+            }
+            case BookingResult.AlreadyConfirmed(Booking b) -> result;
+            case BookingResult.Created unused -> throw new IllegalStateException(
+                    "Unexpected created outcome while confirming booking " + unused.booking().getId());
+            case BookingResult.Cancelled unused -> throw new IllegalStateException(
+                    "Unexpected cancelled outcome while confirming booking " + unused.booking().getId());
+        };
     }
 
     /**
@@ -151,10 +221,24 @@ public class BookingService {
      * bookings cannot be cancelled.
      */
     @Transactional
-    public Booking cancel(UUID bookingId) {
+    public BookingResult cancel(UUID bookingId) {
         Booking booking = find(bookingId);
-        booking.cancel();
-        return bookingRepository.save(booking);
+        BookingResult result = booking.cancel();
+        return switch (result) {
+            // Record pattern with a guard: only a fresh cancellation is persisted.
+            case BookingResult.Cancelled(Booking b, boolean idempotent) when !idempotent -> {
+                log.info("Booking {} cancelled", b.getId());
+                bookingRepository.save(b);
+                yield result;
+            }
+            case BookingResult.Cancelled cancelled -> result;
+            case BookingResult.AlreadyConfirmed unused -> throw new IllegalStateException(
+                    "Unexpected confirmed outcome while cancelling booking " + unused.booking().getId());
+            case BookingResult.Created unused -> throw new IllegalStateException(
+                    "Unexpected created outcome while cancelling booking " + unused.booking().getId());
+            case BookingResult.Confirmed unused -> throw new IllegalStateException(
+                    "Unexpected confirmed outcome while cancelling booking " + unused.booking().getId());
+        };
     }
 
     /**

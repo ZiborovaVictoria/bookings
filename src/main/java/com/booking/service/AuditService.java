@@ -47,14 +47,25 @@ public class AuditService {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void record(String actorId, String action, String entityType,
                        UUID entityId, Map<String, Object> metadata) {
+        record(new AuditEvent(actorId, action, entityType, entityId, clock.instant(), metadata));
+    }
+
+    /**
+     Audit writes are independent transactions so a failure
+     * never rolls back the business operation.
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void record(AuditEvent event) {
         try {
-            String metadataJson = metadata == null ? null : objectMapper.writeValueAsString(metadata);
-            auditLogRepository.save(new AuditLog(actorId, action, entityType,
-                    entityId == null ? "n/a" : entityId.toString(), metadataJson, clock.instant()));
+            String metadataJson = event.metadata().isEmpty() ? null
+                    : objectMapper.writeValueAsString(event.metadata());
+            auditLogRepository.save(new AuditLog(event.actorId(), event.action(), event.entityType(),
+                    event.entityId() == null ? "n/a" : event.entityId().toString(),
+                    metadataJson, event.occurredAt()));
         } catch (Exception e) {
             // Audit must never break the main flow. Jackson 3 throws the
             // unchecked JacksonException, which is covered here as well.
-            log.warn("Failed to write audit entry for action {}", action, e);
+            log.warn("Failed to write audit entry for action {}", event.action(), e);
         }
     }
 }

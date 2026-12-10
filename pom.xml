@@ -18,7 +18,7 @@
     <description>Booking project</description>
 
     <properties>
-        <java.version>21</java.version>
+        <java.version>25</java.version>
 
         <!--
             Versions NOT managed by the Spring Boot 4 BOM - pinned explicitly here.
@@ -30,8 +30,10 @@
         <openapi-generator.version>7.27.0</openapi-generator.version>
         <maven-enforcer-plugin.version>3.7.0</maven-enforcer-plugin.version>
         <!-- JaCoCo plugin version: not part of spring-boot-dependencies (which
-             manages dependencies only); pinned explicitly for reproducibility. -->
-        <jacoco.version>0.8.13</jacoco.version>
+             manages dependencies only); pinned explicitly for reproducibility.
+             0.8.13 has only experimental Java 25 support; official support for
+             class file version 69 (JDK 25) landed in 0.8.14. -->
+        <jacoco.version>0.8.16</jacoco.version>
     </properties>
 
     <dependencies>
@@ -73,14 +75,6 @@
         <dependency>
             <groupId>org.postgresql</groupId>
             <artifactId>postgresql</artifactId>
-            <scope>runtime</scope>
-        </dependency>
-
-        <!-- H2: spike-only, lets the app start without external PostgreSQL.
-             Removed in Stage 2 when Testcontainers PostgreSQL takes over. -->
-        <dependency>
-            <groupId>com.h2database</groupId>
-            <artifactId>h2</artifactId>
             <scope>runtime</scope>
         </dependency>
 
@@ -162,8 +156,8 @@
                         <configuration>
                             <rules>
                                 <requireJavaVersion>
-                                    <version>[21,)</version>
-                                    <message>Java 21 LTS is required. Point JAVA_HOME to a JDK 21 installation.</message>
+                                    <version>[25,)</version>
+                                    <message>Java 25 LTS is required. Point JAVA_HOME to a JDK 25 installation.</message>
                                 </requireJavaVersion>
                                 <requireMavenVersion>
                                     <version>[3.9.6,)</version>
@@ -259,6 +253,29 @@
                         <goals>
                             <goal>report</goal>
                         </goals>
+                    </execution>
+                    <!-- Coverage gate: fails the build when total line coverage
+                         of the measured (hand-written) code drops below 90%. -->
+                    <execution>
+                        <id>check-coverage</id>
+                        <phase>test</phase>
+                        <goals>
+                            <goal>check</goal>
+                        </goals>
+                        <configuration>
+                            <rules>
+                                <rule>
+                                    <element>BUNDLE</element>
+                                    <limits>
+                                        <limit>
+                                            <counter>LINE</counter>
+                                            <value>COVEREDRATIO</value>
+                                            <minimum>0.90</minimum>
+                                        </limit>
+                                    </limits>
+                                </rule>
+                            </rules>
+                        </configuration>
                     </execution>
                 </executions>
                 <configuration>
