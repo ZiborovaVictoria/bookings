@@ -2,35 +2,32 @@ package com.booking.web;
 
 import com.booking.api.AdminApi;
 import com.booking.api.model.JobRunResponse;
-import com.booking.service.AuditService;
 import com.booking.service.StatisticsService;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.RestController;
-
-import java.util.Map;
 
 /**
  * REST adapter for the generated {@link AdminApi} contract.
  * <p>
- * Authentication is currently disabled: manual job execution is open to any caller.
+ * Role rules (spec sections 4 and 8): manual administrative jobs are
+ * ADMIN-only.
  */
 @RestController
 public class AdminController implements AdminApi {
 
     private final StatisticsService statisticsService;
-    private final AuditService auditService;
 
-    public AdminController(StatisticsService statisticsService, AuditService auditService) {
+    public AdminController(StatisticsService statisticsService) {
         this.statisticsService = statisticsService;
-        this.auditService = auditService;
     }
 
     @Override
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<JobRunResponse> runStatisticsJob() {
         int rows = statisticsService.recalculate();
-        auditService.record("anonymous", "STATISTICS_JOB_RUN", "JOB", null,
-                Map.of("rowsRecalculated", rows));
         return ResponseEntity.accepted()
                 .body(new JobRunResponse(true, "Statistics job completed; %d rows recalculated".formatted(rows)));
     }
 }
+

@@ -88,6 +88,34 @@ public class GlobalExceptionHandler {
                 "Invalid value for parameter '" + ex.getName() + "'");
     }
 
+    /**
+     * The X-Organizer-Id header identifies the caller; without it a booking
+     * is not found rather than a validation error, mirroring the ownership
+     * rule "no identity -> agreed 404" (spec section 8).
+     */
+    /**
+     * Method security (spec section 8): @PreAuthorize denies a valid token
+     * without the required role with 403. Without this handler the catch-all
+     * below would turn it into 500.
+     */
+    @ExceptionHandler(org.springframework.security.access.AccessDeniedException.class)
+    public ResponseEntity<ProblemJson> handleAccessDenied(
+            org.springframework.security.access.AccessDeniedException ex) {
+        return build(HttpStatus.FORBIDDEN, ErrorCode.FORBIDDEN,
+                "Insufficient permissions for the requested operation");
+    }
+
+    /**
+     * Authentication failures reaching the web layer (token rejected after
+     * the filter chain, e.g. expired mid-request) surface as 401.
+     */
+    @ExceptionHandler(org.springframework.security.core.AuthenticationException.class)
+    public ResponseEntity<ProblemJson> handleAuthentication(
+            org.springframework.security.core.AuthenticationException ex) {
+        return build(HttpStatus.UNAUTHORIZED, ErrorCode.UNAUTHORIZED,
+                "Missing or invalid authentication token");
+    }
+
     @ExceptionHandler({IllegalArgumentException.class, IllegalStateException.class})
     public ResponseEntity<ProblemJson> handleIllegalState(RuntimeException ex) {
         return build(HttpStatus.CONFLICT, ErrorCode.BOOKING_CONFLICT, ex.getMessage());

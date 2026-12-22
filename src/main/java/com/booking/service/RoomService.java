@@ -88,7 +88,7 @@ public class RoomService {
 
     /**
      * Deactivates the room. Idempotent: disabling an already DISABLED room is a
-     * no-op. History (bookings, statistics, audit) is preserved.
+      * no-op. History (bookings, statistics) is preserved.
      * <p>
      * Uses the private {@link #findRoom(UUID)} helper for the same
      * self-invocation reason as {@link #update}.

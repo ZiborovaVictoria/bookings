@@ -12,6 +12,8 @@ import java.util.UUID;
 
 /**
  * Audit trail entry: who performed which action on which entity and when.
+ * Written exclusively by the {@link com.booking.aspect.LoggingAspect} around
+ * service/controller calls.
  */
 @Entity
 @Table(name = "audit_log")

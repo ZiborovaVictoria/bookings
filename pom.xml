@@ -84,6 +84,15 @@
             <artifactId>spring-boot-starter-actuator</artifactId>
         </dependency>
 
+        <!-- Spring AOP: the Boot 4 starter-aop artifact was retired; aspect
+             auto-configuration lives in spring-boot-autoconfigure (already on
+             the classpath), only the AspectJ weaver is needed. Version managed
+             by the Boot BOM. -->
+        <dependency>
+            <groupId>org.aspectj</groupId>
+            <artifactId>aspectjweaver</artifactId>
+        </dependency>
+
         <!-- Springdoc OpenAPI: 3.x line is the Spring Boot 4 compatible generation.
              NOT managed by the Boot BOM - version pinned above. -->
         <dependency>
@@ -127,6 +136,16 @@
         <dependency>
             <groupId>org.testcontainers</groupId>
             <artifactId>testcontainers-junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- Keycloak Testcontainer (spec section 8): identity provider for the
+             authentication/authorization integration tests. The community module
+             extends GenericContainer; NOT managed by the Boot BOM - pinned
+             explicitly. -->
+        <dependency>
+            <groupId>com.github.dasniko</groupId>
+            <artifactId>testcontainers-keycloak</artifactId>
+            <version>3.7.0</version>
             <scope>test</scope>
         </dependency>
     </dependencies>

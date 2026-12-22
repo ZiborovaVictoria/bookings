@@ -1,17 +1,18 @@
 package com.booking.web;
 
 import com.booking.api.RoomsApi;
-import com.booking.api.model.CreateRoomRequest;
-import com.booking.api.model.RoomPage;
-import com.booking.api.model.RoomResponse;
-import com.booking.api.model.RoomStatus;
-import com.booking.api.model.UpdateRoomRequest;
+import com.booking.api.model.*;
 import com.booking.domain.Room;
-import com.booking.service.AuditService;
 import com.booking.service.RoomService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import org.springframework.data.domain.Page;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
@@ -21,35 +22,46 @@ import java.util.UUID;
 /**
  * REST adapter for the generated {@link RoomsApi} contract.
  * <p>
- * Authentication is currently disabled: all endpoints are open to any caller.
- * The service layer enforces the business rules (name required, capacity > 0,
- * DISABLED rooms cannot be booked).
+ * Role rules (spec sections 4 and 8): creating, editing and deactivating
+ * rooms is ADMIN-only; viewing rooms and searching availability is open to
+ * any authenticated caller. The service layer enforces the business rules
+ * (name required, capacity > 0, DISABLED rooms cannot be booked).
  */
 @RestController
 public class RoomController implements RoomsApi {
 
     private final RoomService roomService;
-    private final AuditService auditService;
 
-    public RoomController(RoomService roomService, AuditService auditService) {
+    public RoomController(RoomService roomService) {
         this.roomService = roomService;
-        this.auditService = auditService;
     }
 
     @Override
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<RoomResponse> createRoom(CreateRoomRequest createRoomRequest) {
         Room room = roomService.create(
                 createRoomRequest.getName(),
                 createRoomRequest.getCapacity(),
                 createRoomRequest.getLocation());
-        auditService.record("anonymous", "ROOM_CREATED", "ROOM", room.getId(),
-                Map.of("name", room.getName(), "capacity", room.getCapacity()));
         return ResponseEntity.status(HttpStatus.CREATED).body(DtoMappers.toDto(room));
     }
 
     @Override
     public ResponseEntity<RoomResponse> getRoom(UUID roomId) {
         return ResponseEntity.ok(DtoMappers.toDto(roomService.get(roomId)));
+    }
+
+    @Operation(security = @SecurityRequirement(name = "bearerAuth"))
+    @GetMapping("/debug/authorities")
+    public ResponseEntity<?> debugAuthorities() {
+        Authentication authentication =
+                SecurityContextHolder.getContext().getAuthentication();
+
+        return ResponseEntity.ok(Map.of(
+                "username", authentication.getName(),
+                "authorities", authentication.getAuthorities(),
+                "authenticated", authentication.isAuthenticated()
+        ));
     }
 
     @Override
@@ -65,6 +77,7 @@ public class RoomController implements RoomsApi {
     }
 
     @Override
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<RoomResponse> updateRoom(UUID roomId, UpdateRoomRequest updateRoomRequest) {
         Room room = roomService.update(
                 roomId,
@@ -72,15 +85,13 @@ public class RoomController implements RoomsApi {
                 updateRoomRequest.getCapacity(),
                 updateRoomRequest.getLocation(),
                 updateRoomRequest.getVersion());
-        auditService.record("anonymous", "ROOM_UPDATED", "ROOM", room.getId(),
-                Map.of("name", room.getName(), "capacity", room.getCapacity()));
         return ResponseEntity.ok(DtoMappers.toDto(room));
     }
 
     @Override
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<RoomResponse> disableRoom(UUID roomId) {
         Room room = roomService.disable(roomId);
-        auditService.record("anonymous", "ROOM_DISABLED", "ROOM", room.getId(), Map.of());
         return ResponseEntity.ok(DtoMappers.toDto(room));
     }
 
@@ -101,3 +112,4 @@ public class RoomController implements RoomsApi {
         return ResponseEntity.ok(rooms);
     }
 }
+

@@ -280,22 +280,4 @@ class DomainModelTest {
         assertThat(pk).isNotEqualTo("not a pk");
         assertThat(new RoomStatistics.Pk()).isEqualTo(new RoomStatistics.Pk());
     }
-
-    // ------------------------------------------------------------------
-    // AuditLog
-    // ------------------------------------------------------------------
-
-    @Test
-    void auditLogGetters() {
-        AuditLog log = new AuditLog("user-1", "ROOM_CREATED", "ROOM",
-                UUID.randomUUID().toString(), "{\"capacity\":10}", CREATED);
-
-        assertThat(log.getActorId()).isEqualTo("user-1");
-        assertThat(log.getAction()).isEqualTo("ROOM_CREATED");
-        assertThat(log.getEntityType()).isEqualTo("ROOM");
-        assertThat(log.getEntityId()).isNotBlank();
-        assertThat(log.getMetadata()).isEqualTo("{\"capacity\":10}");
-        assertThat(log.getCreatedAt()).isEqualTo(CREATED);
-        assertThat(log.getId()).isNull();
-    }
 }

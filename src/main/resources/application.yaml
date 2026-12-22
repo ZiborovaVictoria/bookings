@@ -25,8 +25,16 @@ spring:
     enabled: true
     locations: classpath:db/migration
 
-  # Authentication is currently disabled (SecurityConfig permits all requests);
-  # no OAuth2 resource server JWT configuration is needed.
+  # OAuth2 resource server (spec section 8). When security.oauth2.issuer-uri
+  # is blank the app runs with the permit-all fallback chain (authentication
+  # disabled); set the issuer and audience via environment variables to
+  # enable JWT validation against Keycloak:
+  #   SECURITY_OAUTH2_ISSUER_URI=https://keycloak.example.org/realms/booking
+  #   SECURITY_OAUTH2_AUDIENCE=booking-api
+  security:
+    oauth2:
+      issuer-uri: ${SECURITY_OAUTH2_ISSUER_URI:}
+      audience: ${SECURITY_OAUTH2_AUDIENCE:}
 
 management:
   endpoints:

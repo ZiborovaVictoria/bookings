@@ -1,0 +1,2732 @@
+{
+  "info": {
+    "_postman_id": "9f1c3a2e-6b7d-4c8e-9f0a-1b2c3d4e5f60",
+    "name": "Booking API - Authentication checks",
+    "description": "Postman collection that exercises the whole authentication/authorization matrix of the booking API (spec section 8).\n\nPrerequisites:\n1. docker compose up -d  (PostgreSQL + Keycloak importing the booking realm from src/main/resources/keycloak/booking-realm.json).\n2. Start the app with JWT enabled:\n   SECURITY_OAUTH2_ISSUER_URI=http://localhost:8180/realms/booking\n   SECURITY_OAUTH2_AUDIENCE=booking-api\n   mvn spring-boot:run\n\nRealm test users: alice/bob (USER), admin (ADMIN+USER), analyst (ANALYST), operator (OPERATOR). Client booking-api / booking-api-secret.\n\nRun order: folders are numbered; run them top to bottom in a collection run. Folder 2 (setup) creates the room used by later folders; tokens are fetched automatically by folder pre-request scripts and cached for 50 minutes.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8081"
+    },
+    {
+      "key": "keycloakBaseUrl",
+      "value": "http://localhost:8180"
+    },
+    {
+      "key": "realm",
+      "value": "booking"
+    },
+    {
+      "key": "clientId",
+      "value": "booking-api"
+    },
+    {
+      "key": "clientSecret",
+      "value": "booking-api-secret"
+    },
+    {
+      "key": "issuer",
+      "value": "http://localhost:8180/realms/booking"
+    },
+    {
+      "key": "audience",
+      "value": "booking-api"
+    },
+    {
+      "key": "alice_token",
+      "value": ""
+    },
+    {
+      "key": "alice_token_fetched_at",
+      "value": "0"
+    },
+    {
+      "key": "bob_token",
+      "value": ""
+    },
+    {
+      "key": "bob_token_fetched_at",
+      "value": "0"
+    },
+    {
+      "key": "admin_token",
+      "value": ""
+    },
+    {
+      "key": "admin_token_fetched_at",
+      "value": "0"
+    },
+    {
+      "key": "analyst_token",
+      "value": ""
+    },
+    {
+      "key": "analyst_token_fetched_at",
+      "value": "0"
+    },
+    {
+      "key": "operator_token",
+      "value": ""
+    },
+    {
+      "key": "operator_token_fetched_at",
+      "value": "0"
+    },
+    {
+      "key": "forged_token",
+      "value": ""
+    },
+    {
+      "key": "room_id",
+      "value": ""
+    },
+    {
+      "key": "disposable_room_id",
+      "value": ""
+    },
+    {
+      "key": "alice_booking_id",
+      "value": ""
+    },
+    {
+      "key": "foreign_booking_id",
+      "value": ""
+    },
+    {
+      "key": "starts_at",
+      "value": ""
+    },
+    {
+      "key": "ends_at",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "0 · Keycloak token issuance",
+      "description": "Password grant against the booking-api confidential client (direct access grants enabled for the test client only). Each request stores its access token in a collection variable and verifies the claims the resource server relies on: iss, aud, realm_access.roles, preferred_username, exp.",
+      "item": [
+        {
+          "name": "Get token · alice (USER)",
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "grant_type",
+                  "value": "password",
+                  "type": "text"
+                },
+                {
+                  "key": "client_id",
+                  "value": "{{clientId}}",
+                  "type": "text"
+                },
+                {
+                  "key": "client_secret",
+                  "value": "{{clientSecret}}",
+                  "type": "text"
+                },
+                {
+                  "key": "username",
+                  "value": "alice",
+                  "type": "text"
+                },
+                {
+                  "key": "password",
+                  "value": "alice-password",
+                  "type": "text"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{keycloakBaseUrl}}/realms/{{realm}}/protocol/openid-connect/token",
+              "host": [
+                "{{keycloakBaseUrl}}"
+              ],
+              "path": [
+                "realms",
+                "{{realm}}",
+                "protocol",
+                "openid-connect",
+                "token"
+              ]
+            },
+            "description": "Issues an access token for alice (realm role USER) and stores it as {{alice_token}}."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function decodeJwtPayload(token) {",
+                  "  var b64 = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');",
+                  "  while (b64.length % 4 !== 0) { b64 += '='; }",
+                  "  return JSON.parse(atob(b64));",
+                  "}",
+                  "pm.test('HTTP 200 with access_token', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json()).to.have.property('access_token');",
+                  "});",
+                  "var json = pm.response.json();",
+                  "pm.collectionVariables.set('alice_token', json.access_token);",
+                  "pm.collectionVariables.set('alice_token_fetched_at', String(Date.now()));",
+                  "var claims = decodeJwtPayload(json.access_token);",
+                  "console.log('alice token claims:', JSON.stringify(claims, null, 2));",
+                  "pm.test('iss matches the booking realm issuer', function () {",
+                  "  pm.expect(claims.iss).to.eql(pm.collectionVariables.get('issuer'));",
+                  "});",
+                  "pm.test('aud contains booking-api', function () {",
+                  "  pm.expect(String(claims.aud)).to.include('booking-api');",
+                  "});",
+                  "pm.test('realm_access.roles contains USER', function () {",
+                  "  pm.expect(claims.realm_access.roles).to.include('USER');",
+                  "});",
+                  "pm.test('preferred_username is alice', function () {",
+                  "  pm.expect(claims.preferred_username).to.eql('alice');",
+                  "});",
+                  "pm.test('exp is in the future', function () {",
+                  "  pm.expect(claims.exp).to.be.above(Math.floor(Date.now() / 1000));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Get token · bob (USER)",
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "grant_type",
+                  "value": "password",
+                  "type": "text"
+                },
+                {
+                  "key": "client_id",
+                  "value": "{{clientId}}",
+                  "type": "text"
+                },
+                {
+                  "key": "client_secret",
+                  "value": "{{clientSecret}}",
+                  "type": "text"
+                },
+                {
+                  "key": "username",
+                  "value": "bob",
+                  "type": "text"
+                },
+                {
+                  "key": "password",
+                  "value": "bob-password",
+                  "type": "text"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{keycloakBaseUrl}}/realms/{{realm}}/protocol/openid-connect/token",
+              "host": [
+                "{{keycloakBaseUrl}}"
+              ],
+              "path": [
+                "realms",
+                "{{realm}}",
+                "protocol",
+                "openid-connect",
+                "token"
+              ]
+            },
+            "description": "Second USER identity used for the ownership (agreed 404) checks; stores {{bob_token}}."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function decodeJwtPayload(token) {",
+                  "  var b64 = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');",
+                  "  while (b64.length % 4 !== 0) { b64 += '='; }",
+                  "  return JSON.parse(atob(b64));",
+                  "}",
+                  "pm.test('HTTP 200 with access_token', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json()).to.have.property('access_token');",
+                  "});",
+                  "var json = pm.response.json();",
+                  "pm.collectionVariables.set('bob_token', json.access_token);",
+                  "pm.collectionVariables.set('bob_token_fetched_at', String(Date.now()));",
+                  "var claims = decodeJwtPayload(json.access_token);",
+                  "pm.test('realm_access.roles contains USER but not ADMIN', function () {",
+                  "  pm.expect(claims.realm_access.roles).to.include('USER');",
+                  "  pm.expect(claims.realm_access.roles).to.not.include('ADMIN');",
+                  "});",
+                  "pm.test('preferred_username is bob', function () {",
+                  "  pm.expect(claims.preferred_username).to.eql('bob');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Get token · admin (ADMIN + USER)",
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "grant_type",
+                  "value": "password",
+                  "type": "text"
+                },
+                {
+                  "key": "client_id",
+                  "value": "{{clientId}}",
+                  "type": "text"
+                },
+                {
+                  "key": "client_secret",
+                  "value": "{{clientSecret}}",
+                  "type": "text"
+                },
+                {
+                  "key": "username",
+                  "value": "admin",
+                  "type": "text"
+                },
+                {
+                  "key": "password",
+                  "value": "admin-password",
+                  "type": "text"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{keycloakBaseUrl}}/realms/{{realm}}/protocol/openid-connect/token",
+              "host": [
+                "{{keycloakBaseUrl}}"
+              ],
+              "path": [
+                "realms",
+                "{{realm}}",
+                "protocol",
+                "openid-connect",
+                "token"
+              ]
+            },
+            "description": "Issues the ADMIN token (realm roles ADMIN + USER); stores {{admin_token}}."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function decodeJwtPayload(token) {",
+                  "  var b64 = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');",
+                  "  while (b64.length % 4 !== 0) { b64 += '='; }",
+                  "  return JSON.parse(atob(b64));",
+                  "}",
+                  "pm.test('HTTP 200 with access_token', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json()).to.have.property('access_token');",
+                  "});",
+                  "var json = pm.response.json();",
+                  "pm.collectionVariables.set('admin_token', json.access_token);",
+                  "pm.collectionVariables.set('admin_token_fetched_at', String(Date.now()));",
+                  "var claims = decodeJwtPayload(json.access_token);",
+                  "pm.test('realm_access.roles contains ADMIN and USER', function () {",
+                  "  pm.expect(claims.realm_access.roles).to.include('ADMIN');",
+                  "  pm.expect(claims.realm_access.roles).to.include('USER');",
+                  "});",
+                  "pm.test('preferred_username is admin', function () {",
+                  "  pm.expect(claims.preferred_username).to.eql('admin');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Get token · analyst (ANALYST)",
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "grant_type",
+                  "value": "password",
+                  "type": "text"
+                },
+                {
+                  "key": "client_id",
+                  "value": "{{clientId}}",
+                  "type": "text"
+                },
+                {
+                  "key": "client_secret",
+                  "value": "{{clientSecret}}",
+                  "type": "text"
+                },
+                {
+                  "key": "username",
+                  "value": "analyst",
+                  "type": "text"
+                },
+                {
+                  "key": "password",
+                  "value": "analyst-password",
+                  "type": "text"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{keycloakBaseUrl}}/realms/{{realm}}/protocol/openid-connect/token",
+              "host": [
+                "{{keycloakBaseUrl}}"
+              ],
+              "path": [
+                "realms",
+                "{{realm}}",
+                "protocol",
+                "openid-connect",
+                "token"
+              ]
+            },
+            "description": "Issues the ANALYST token (statistics reader without booking rights); stores {{analyst_token}}."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function decodeJwtPayload(token) {",
+                  "  var b64 = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');",
+                  "  while (b64.length % 4 !== 0) { b64 += '='; }",
+                  "  return JSON.parse(atob(b64));",
+                  "}",
+                  "pm.test('HTTP 200 with access_token', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json()).to.have.property('access_token');",
+                  "});",
+                  "var json = pm.response.json();",
+                  "pm.collectionVariables.set('analyst_token', json.access_token);",
+                  "pm.collectionVariables.set('analyst_token_fetched_at', String(Date.now()));",
+                  "var claims = decodeJwtPayload(json.access_token);",
+                  "pm.test('realm_access.roles contains ANALYST but no USER/ADMIN', function () {",
+                  "  pm.expect(claims.realm_access.roles).to.include('ANALYST');",
+                  "  pm.expect(claims.realm_access.roles).to.not.include('USER');",
+                  "  pm.expect(claims.realm_access.roles).to.not.include('ADMIN');",
+                  "});",
+                  "pm.test('preferred_username is analyst', function () {",
+                  "  pm.expect(claims.preferred_username).to.eql('analyst');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Get token · operator (OPERATOR)",
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "grant_type",
+                  "value": "password",
+                  "type": "text"
+                },
+                {
+                  "key": "client_id",
+                  "value": "{{clientId}}",
+                  "type": "text"
+                },
+                {
+                  "key": "client_secret",
+                  "value": "{{clientSecret}}",
+                  "type": "text"
+                },
+                {
+                  "key": "username",
+                  "value": "operator",
+                  "type": "text"
+                },
+                {
+                  "key": "password",
+                  "value": "operator-password",
+                  "type": "text"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{keycloakBaseUrl}}/realms/{{realm}}/protocol/openid-connect/token",
+              "host": [
+                "{{keycloakBaseUrl}}"
+              ],
+              "path": [
+                "realms",
+                "{{realm}}",
+                "protocol",
+                "openid-connect",
+                "token"
+              ]
+            },
+            "description": "Issues the OPERATOR token; the role grants no booking rights, used for the 403 matrix. Stores {{operator_token}}."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function decodeJwtPayload(token) {",
+                  "  var b64 = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');",
+                  "  while (b64.length % 4 !== 0) { b64 += '='; }",
+                  "  return JSON.parse(atob(b64));",
+                  "}",
+                  "pm.test('HTTP 200 with access_token', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json()).to.have.property('access_token');",
+                  "});",
+                  "var json = pm.response.json();",
+                  "pm.collectionVariables.set('operator_token', json.access_token);",
+                  "pm.collectionVariables.set('operator_token_fetched_at', String(Date.now()));",
+                  "var claims = decodeJwtPayload(json.access_token);",
+                  "pm.test('realm_access.roles contains OPERATOR but no USER', function () {",
+                  "  pm.expect(claims.realm_access.roles).to.include('OPERATOR');",
+                  "  pm.expect(claims.realm_access.roles).to.not.include('USER');",
+                  "});",
+                  "pm.test('preferred_username is operator', function () {",
+                  "  pm.expect(claims.preferred_username).to.eql('operator');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Get token · wrong password (must fail)",
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "grant_type",
+                  "value": "password",
+                  "type": "text"
+                },
+                {
+                  "key": "client_id",
+                  "value": "{{clientId}}",
+                  "type": "text"
+                },
+                {
+                  "key": "client_secret",
+                  "value": "{{clientSecret}}",
+                  "type": "text"
+                },
+                {
+                  "key": "username",
+                  "value": "alice",
+                  "type": "text"
+                },
+                {
+                  "key": "password",
+                  "value": "wrong-password",
+                  "type": "text"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{keycloakBaseUrl}}/realms/{{realm}}/protocol/openid-connect/token",
+              "host": [
+                "{{keycloakBaseUrl}}"
+              ],
+              "path": [
+                "realms",
+                "{{realm}}",
+                "protocol",
+                "openid-connect",
+                "token"
+              ]
+            },
+            "description": "Keycloak must reject invalid user credentials with HTTP 401 and error=invalid_grant - no token may be issued."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 401 for invalid user credentials', function () {",
+                  "  pm.response.to.have.status(401);",
+                  "});",
+                  "var json = pm.response.json();",
+                  "pm.test('OAuth2 error invalid_grant', function () {",
+                  "  pm.expect(json.error).to.eql('invalid_grant');",
+                  "});",
+                  "pm.test('no access_token is issued', function () {",
+                  "  pm.expect(json).to.not.have.property('access_token');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Get token · wrong client secret (must fail)",
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "grant_type",
+                  "value": "password",
+                  "type": "text"
+                },
+                {
+                  "key": "client_id",
+                  "value": "{{clientId}}",
+                  "type": "text"
+                },
+                {
+                  "key": "client_secret",
+                  "value": "wrong-secret",
+                  "type": "text"
+                },
+                {
+                  "key": "username",
+                  "value": "alice",
+                  "type": "text"
+                },
+                {
+                  "key": "password",
+                  "value": "alice-password",
+                  "type": "text"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{keycloakBaseUrl}}/realms/{{realm}}/protocol/openid-connect/token",
+              "host": [
+                "{{keycloakBaseUrl}}"
+              ],
+              "path": [
+                "realms",
+                "{{realm}}",
+                "protocol",
+                "openid-connect",
+                "token"
+              ]
+            },
+            "description": "The confidential client must not authenticate with a wrong secret - HTTP 401 with an OAuth2 error, no token."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 401 for invalid client credentials', function () {",
+                  "  pm.response.to.have.status(401);",
+                  "});",
+                  "var json = pm.response.json();",
+                  "pm.test('OAuth2 error is returned', function () {",
+                  "  pm.expect(json).to.have.property('error');",
+                  "});",
+                  "pm.test('no access_token is issued', function () {",
+                  "  pm.expect(json).to.not.have.property('access_token');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "1 · 401 · missing, malformed and forged tokens",
+      "description": "Any request without a token, with a garbage bearer or with a token whose signature does not verify must yield 401 as application/problem+json with code UNAUTHORIZED and the message 'Missing or invalid authentication token' (SecurityConfig ProblemJsonAuthenticationEntryPoint).",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Builds a syntactically valid JWT with plausible claims (iss, aud,",
+              "// ADMIN role, future exp) but a forged signature. The resource server",
+              "// must reject it - proving the signature is actually verified.",
+              "function b64u(value) {",
+              "  return btoa(value).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');",
+              "}",
+              "var now = Math.floor(Date.now() / 1000);",
+              "var header = b64u(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));",
+              "var payload = b64u(JSON.stringify({",
+              "  iss: pm.collectionVariables.get('issuer'),",
+              "  aud: pm.collectionVariables.get('audience'),",
+              "  sub: '00000000-0000-0000-0000-000000000000',",
+              "  preferred_username: 'mallory',",
+              "  realm_access: { roles: ['ADMIN', 'USER'] },",
+              "  iat: now,",
+              "  exp: now + 3600",
+              "}));",
+              "pm.collectionVariables.set('forged_token', header + '.' + payload + '.forged-signature');"
+            ]
+          }
+        }
+      ],
+      "item": [
+        {
+          "name": "GET /api/v1/rooms without token → 401",
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms"
+              ]
+            },
+            "description": "No Authorization header at all."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 401 unauthorized', function () {",
+                  "  pm.response.to.have.status(401);",
+                  "});",
+                  "pm.test('Content-Type is application/problem+json', function () {",
+                  "  pm.expect(pm.response.headers.get('Content-Type')).to.include('application/problem+json');",
+                  "});",
+                  "var problem = pm.response.json();",
+                  "pm.test('problem+json carries the 401 auth contract', function () {",
+                  "  pm.expect(problem.status).to.eql(401);",
+                  "  pm.expect(problem.code).to.eql('UNAUTHORIZED');",
+                  "  pm.expect(problem.message).to.eql('Missing or invalid authentication token');",
+                  "  pm.expect(problem.traceId).to.be.a('string').that.is.not.empty;",
+                  "  pm.expect(problem.timestamp).to.be.a('string').that.is.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "GET /api/v1/rooms with garbage bearer → 401",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "not-a-real-jwt",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms"
+              ]
+            },
+            "description": "Authorization: Bearer not-a-real-jwt."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 401 unauthorized', function () {",
+                  "  pm.response.to.have.status(401);",
+                  "});",
+                  "var problem = pm.response.json();",
+                  "pm.test('problem+json carries the 401 auth contract', function () {",
+                  "  pm.expect(problem.status).to.eql(401);",
+                  "  pm.expect(problem.code).to.eql('UNAUTHORIZED');",
+                  "  pm.expect(problem.message).to.eql('Missing or invalid authentication token');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "GET /api/v1/rooms with forged ADMIN JWT → 401",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{forged_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms"
+              ]
+            },
+            "description": "Self-minted JWT with ADMIN role and valid exp but an invalid signature - must be rejected despite plausible claims."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 401 for forged signature despite ADMIN claims', function () {",
+                  "  pm.response.to.have.status(401);",
+                  "});",
+                  "var problem = pm.response.json();",
+                  "pm.test('problem+json carries the 401 auth contract', function () {",
+                  "  pm.expect(problem.status).to.eql(401);",
+                  "  pm.expect(problem.code).to.eql('UNAUTHORIZED');",
+                  "  pm.expect(problem.message).to.eql('Missing or invalid authentication token');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "POST /api/v1/bookings without token → 401",
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"roomId\":\"{{room_id}}\",\"title\":\"no token\",\"startsAt\":\"{{starts_at}}\",\"endsAt\":\"{{ends_at}}\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/bookings",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "bookings"
+              ]
+            },
+            "description": "Writes are protected as well."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 401 unauthorized on write', function () {",
+                  "  pm.response.to.have.status(401);",
+                  "});",
+                  "var problem = pm.response.json();",
+                  "pm.test('problem+json carries the 401 auth contract', function () {",
+                  "  pm.expect(problem.status).to.eql(401);",
+                  "  pm.expect(problem.code).to.eql('UNAUTHORIZED');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "2 · Setup data (ADMIN)",
+      "description": "Creates the room used by all later folders and stores its id in {{room_id}}. Run this before folders 3-6.",
+      "item": [
+        {
+          "name": "Create room as ADMIN → 201",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{admin_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"name\":\"Auth Check Room\",\"capacity\":10,\"location\":\"Floor 1\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms"
+              ]
+            },
+            "description": "Room creation is ADMIN-only (RoomController @PreAuthorize hasRole('ADMIN'))."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 201 created by ADMIN', function () {",
+                  "  pm.response.to.have.status(201);",
+                  "});",
+                  "var room = pm.response.json();",
+                  "pm.test('room is ACTIVE', function () {",
+                  "  pm.expect(room.status).to.eql('ACTIVE');",
+                  "});",
+                  "pm.collectionVariables.set('room_id', room.id);"
+                ]
+              }
+            }
+          ],
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "3 · USER flows (alice)",
+      "description": "A plain USER can list/available rooms and manage only their own bookings. organizerId of a created booking must be the JWT subject (alice), not a spoofable body field.",
+      "item": [
+        {
+          "name": "List rooms as alice → 200",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{alice_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms"
+              ]
+            },
+            "description": "Valid token + business request → 2xx."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 for authenticated USER', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "var page = pm.response.json();",
+                  "pm.test('paged room list returned', function () {",
+                  "  pm.expect(page).to.have.property('items');",
+                  "});",
+                  "if (!pm.collectionVariables.get('room_id')) {",
+                  "  var items = page.items || [];",
+                  "  if (items.length) { pm.collectionVariables.set('room_id', items[0].id); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Find available rooms as alice → 200",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{alice_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/available?startsAt={{starts_at}}&endsAt={{ends_at}}&capacity=1",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "available"
+              ],
+              "query": [
+                {
+                  "key": "startsAt",
+                  "value": "{{starts_at}}"
+                },
+                {
+                  "key": "endsAt",
+                  "value": "{{ends_at}}"
+                },
+                {
+                  "key": "capacity",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "Availability search is open to any authenticated caller."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 for authenticated USER', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('array response returned', function () {",
+                  "  pm.expect(pm.response.json()).to.be.an('array');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Create booking as alice → 201 organizerId=alice",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{alice_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"roomId\":\"{{room_id}}\",\"title\":\"Auth check alice\",\"startsAt\":\"{{starts_at}}\",\"endsAt\":\"{{ends_at}}\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/bookings",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "bookings"
+              ]
+            },
+            "description": "The organizer is always the JWT subject; the body cannot override it."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 201 created', function () {",
+                  "  pm.response.to.have.status(201);",
+                  "});",
+                  "var booking = pm.response.json();",
+                  "pm.test('organizerId is the JWT subject alice', function () {",
+                  "  pm.expect(booking.organizerId).to.eql('alice');",
+                  "});",
+                  "pm.test('booking starts in PENDING', function () {",
+                  "  pm.expect(booking.status).to.eql('PENDING');",
+                  "});",
+                  "pm.collectionVariables.set('alice_booking_id', booking.id);"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Get own booking as alice → 200",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{alice_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/bookings/{{alice_booking_id}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "bookings",
+                "{{alice_booking_id}}"
+              ]
+            },
+            "description": "The organizer can read their own booking."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 for owner', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "var booking = pm.response.json();",
+                  "pm.test('organizerId is alice', function () {",
+                  "  pm.expect(booking.organizerId).to.eql('alice');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Search bookings as alice → 200 (only own)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{alice_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/bookings",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "bookings"
+              ]
+            },
+            "description": "A USER search is clamped to their own JWT subject (BookingService.search)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 paged result', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "var page = pm.response.json();",
+                  "pm.test('at least the new booking is visible', function () {",
+                  "  pm.expect(page.totalElements).to.be.at.least(1);",
+                  "});",
+                  "pm.test('every item belongs to alice', function () {",
+                  "  (page.items || []).forEach(function (b) {",
+                  "    pm.expect(b.organizerId).to.eql('alice');",
+                  "  });",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Confirm own booking as alice → 200 CONFIRMED",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{alice_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/bookings/{{alice_booking_id}}/confirm",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "bookings",
+                "{{alice_booking_id}}",
+                "confirm"
+              ]
+            },
+            "description": "Confirmation is organizer-only."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 confirmed', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('status is CONFIRMED', function () {",
+                  "  pm.expect(pm.response.json().status).to.eql('CONFIRMED');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Cancel own booking as alice → 200 CANCELLED",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{alice_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/bookings/{{alice_booking_id}}/cancel",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "bookings",
+                "{{alice_booking_id}}",
+                "cancel"
+              ]
+            },
+            "description": "The organizer can cancel their own booking."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 cancelled', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('status is CANCELLED', function () {",
+                  "  pm.expect(pm.response.json().status).to.eql('CANCELLED');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "4 · Ownership · foreign access (agreed 404)",
+      "description": "A USER must get 404 (NOT_FOUND, not 403) for a foreign booking on read, confirm and cancel - and the booking must stay untouched (BookingService.requireOrganizer / requireOrganizerOrAdmin). ADMIN may read and cancel any booking but confirmation stays organizer-only even for ADMIN.",
+      "item": [
+        {
+          "name": "Create fresh booking as alice → 201 (target)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{alice_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"roomId\":\"{{room_id}}\",\"title\":\"Foreign access target\",\"startsAt\":\"{{starts_at}}\",\"endsAt\":\"{{ends_at}}\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/bookings",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "bookings"
+              ]
+            },
+            "description": "Fresh PENDING booking owned by alice; id stored in {{foreign_booking_id}}."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 201 created', function () {",
+                  "  pm.response.to.have.status(201);",
+                  "});",
+                  "var booking = pm.response.json();",
+                  "pm.collectionVariables.set('foreign_booking_id', booking.id);"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Bob GET alice's booking → 404",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{bob_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/bookings/{{foreign_booking_id}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "bookings",
+                "{{foreign_booking_id}}"
+              ]
+            },
+            "description": "Agreed 404 so foreign ids cannot be probed."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 404 for foreign read', function () {",
+                  "  pm.response.to.have.status(404);",
+                  "});",
+                  "pm.test('problem+json code NOT_FOUND', function () {",
+                  "  pm.expect(pm.response.json().code).to.eql('NOT_FOUND');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Bob confirm alice's booking → 404",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{bob_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/bookings/{{foreign_booking_id}}/confirm",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "bookings",
+                "{{foreign_booking_id}}",
+                "confirm"
+              ]
+            },
+            "description": "Foreign confirmation is denied with the agreed 404."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 404 for foreign confirm', function () {",
+                  "  pm.response.to.have.status(404);",
+                  "});",
+                  "pm.test('problem+json code NOT_FOUND', function () {",
+                  "  pm.expect(pm.response.json().code).to.eql('NOT_FOUND');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Bob cancel alice's booking → 404",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{bob_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/bookings/{{foreign_booking_id}}/cancel",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "bookings",
+                "{{foreign_booking_id}}",
+                "cancel"
+              ]
+            },
+            "description": "Foreign cancellation is denied with the agreed 404."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 404 for foreign cancel', function () {",
+                  "  pm.response.to.have.status(404);",
+                  "});",
+                  "pm.test('problem+json code NOT_FOUND', function () {",
+                  "  pm.expect(pm.response.json().code).to.eql('NOT_FOUND');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Alice still reads her booking untouched → 200 PENDING",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{alice_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/bookings/{{foreign_booking_id}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "bookings",
+                "{{foreign_booking_id}}"
+              ]
+            },
+            "description": "Bob's failed attempts must not have changed the booking."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 for owner', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "var booking = pm.response.json();",
+                  "pm.test('booking is still PENDING', function () {",
+                  "  pm.expect(booking.status).to.eql('PENDING');",
+                  "});",
+                  "pm.test('organizer is still alice', function () {",
+                  "  pm.expect(booking.organizerId).to.eql('alice');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Admin GET alice's booking → 200",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{admin_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/bookings/{{foreign_booking_id}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "bookings",
+                "{{foreign_booking_id}}"
+              ]
+            },
+            "description": "ADMIN overrides ownership for reads."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 for ADMIN', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('organizerId is alice', function () {",
+                  "  pm.expect(pm.response.json().organizerId).to.eql('alice');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Admin confirm foreign booking → 404 (organizer-only)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{admin_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/bookings/{{foreign_booking_id}}/confirm",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "bookings",
+                "{{foreign_booking_id}}",
+                "confirm"
+              ]
+            },
+            "description": "Spec 3.2: confirmation stays organizer-only - even an ADMIN gets the agreed 404 for a foreign booking."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 404 - confirm is organizer-only even for ADMIN', function () {",
+                  "  pm.response.to.have.status(404);",
+                  "});",
+                  "pm.test('problem+json code NOT_FOUND', function () {",
+                  "  pm.expect(pm.response.json().code).to.eql('NOT_FOUND');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Admin cancel alice's booking → 200 CANCELLED",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{admin_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/bookings/{{foreign_booking_id}}/cancel",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "bookings",
+                "{{foreign_booking_id}}",
+                "cancel"
+              ]
+            },
+            "description": "ADMIN may cancel any booking."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 cancelled by ADMIN', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('status is CANCELLED', function () {",
+                  "  pm.expect(pm.response.json().status).to.eql('CANCELLED');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Bob search bookings → only his own (or empty)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{bob_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/bookings",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "bookings"
+              ]
+            },
+            "description": "USER search is clamped to the caller's own subject - bob never sees alice's bookings."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 paged result', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "var page = pm.response.json();",
+                  "pm.test('no foreign bookings leak to bob', function () {",
+                  "  (page.items || []).forEach(function (b) {",
+                  "    pm.expect(b.organizerId).to.eql('bob');",
+                  "  });",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "5 · Role gates (403)",
+      "description": "A valid token without the required role yields 403 as application/problem+json with code FORBIDDEN and the message 'Insufficient permissions for the requested operation' (SecurityConfig ProblemJsonAccessDeniedHandler + @PreAuthorize on the controllers).",
+      "item": [
+        {
+          "name": "Alice (USER) create room → 403",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{alice_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"name\":\"Sneaky\",\"capacity\":5}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms"
+              ]
+            },
+            "description": "Room management is ADMIN-only."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 403 forbidden', function () {",
+                  "  pm.response.to.have.status(403);",
+                  "});",
+                  "var problem = pm.response.json();",
+                  "pm.test('problem+json carries the 403 contract', function () {",
+                  "  pm.expect(problem.status).to.eql(403);",
+                  "  pm.expect(problem.code).to.eql('FORBIDDEN');",
+                  "  pm.expect(problem.message).to.eql('Insufficient permissions for the requested operation');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Alice (USER) run statistics job → 403",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{alice_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/jobs/statistics/run",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "admin",
+                "jobs",
+                "statistics",
+                "run"
+              ]
+            },
+            "description": "Admin jobs are ADMIN-only."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 403 forbidden', function () {",
+                  "  pm.response.to.have.status(403);",
+                  "});",
+                  "pm.test('problem+json code FORBIDDEN', function () {",
+                  "  pm.expect(pm.response.json().code).to.eql('FORBIDDEN');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Alice (USER) read room statistics → 403",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{alice_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/{{room_id}}/statistics?from=2026-01-01&to=2030-12-31",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "{{room_id}}",
+                "statistics"
+              ],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "2026-01-01"
+                },
+                {
+                  "key": "to",
+                  "value": "2030-12-31"
+                }
+              ]
+            },
+            "description": "Statistics are ADMIN/ANALYST-only."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 403 forbidden', function () {",
+                  "  pm.response.to.have.status(403);",
+                  "});",
+                  "pm.test('problem+json code FORBIDDEN', function () {",
+                  "  pm.expect(pm.response.json().code).to.eql('FORBIDDEN');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Bob (USER) update room → 403",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{bob_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "PATCH",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"name\":\"Sneaky rename\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/{{room_id}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "{{room_id}}"
+              ]
+            },
+            "description": "Editing rooms is ADMIN-only."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 403 forbidden', function () {",
+                  "  pm.response.to.have.status(403);",
+                  "});",
+                  "pm.test('problem+json code FORBIDDEN', function () {",
+                  "  pm.expect(pm.response.json().code).to.eql('FORBIDDEN');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Operator create booking → 403 (no USER role)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{operator_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"roomId\":\"{{room_id}}\",\"title\":\"Operator attempt\",\"startsAt\":\"{{starts_at}}\",\"endsAt\":\"{{ends_at}}\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/bookings",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "bookings"
+              ]
+            },
+            "description": "Bookings require USER or ADMIN; OPERATOR alone is rejected."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 403 forbidden', function () {",
+                  "  pm.response.to.have.status(403);",
+                  "});",
+                  "pm.test('problem+json code FORBIDDEN', function () {",
+                  "  pm.expect(pm.response.json().code).to.eql('FORBIDDEN');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Analyst create booking → 403 (no USER role)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{analyst_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"roomId\":\"{{room_id}}\",\"title\":\"Analyst attempt\",\"startsAt\":\"{{starts_at}}\",\"endsAt\":\"{{ends_at}}\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/bookings",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "bookings"
+              ]
+            },
+            "description": "ANALYST may read statistics but not book."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 403 forbidden', function () {",
+                  "  pm.response.to.have.status(403);",
+                  "});",
+                  "pm.test('problem+json code FORBIDDEN', function () {",
+                  "  pm.expect(pm.response.json().code).to.eql('FORBIDDEN');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "6 · ADMIN / ANALYST allowed operations",
+      "description": "Positive checks for the elevated roles: room management (ADMIN), admin job (ADMIN), statistics (ADMIN or ANALYST), unrestricted booking search (ADMIN).",
+      "item": [
+        {
+          "name": "Admin create disposable room → 201",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{admin_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"name\":\"Disposable Room\",\"capacity\":4,\"location\":\"Basement\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms"
+              ]
+            },
+            "description": "ADMIN can create rooms; the room id is stored in {{disposable_room_id}} for the disable check."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 201 created by ADMIN', function () {",
+                  "  pm.response.to.have.status(201);",
+                  "});",
+                  "pm.collectionVariables.set('disposable_room_id', pm.response.json().id);"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Admin update room → 200",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{admin_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "PATCH",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"name\":\"Disposable Room renamed\",\"capacity\":6}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/{{disposable_room_id}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "{{disposable_room_id}}"
+              ]
+            },
+            "description": "ADMIN can edit rooms."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 updated by ADMIN', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('name and capacity updated', function () {",
+                  "  var room = pm.response.json();",
+                  "  pm.expect(room.name).to.eql('Disposable Room renamed');",
+                  "  pm.expect(room.capacity).to.eql(6);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Admin disable room → 200",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{admin_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/{{disposable_room_id}}/disable",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "{{disposable_room_id}}",
+                "disable"
+              ]
+            },
+            "description": "ADMIN can deactivate rooms; booking history is preserved."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 disabled by ADMIN', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('room status is DISABLED', function () {",
+                  "  pm.expect(pm.response.json().status).to.eql('DISABLED');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Admin run statistics job → 202",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{admin_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/jobs/statistics/run",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "admin",
+                "jobs",
+                "statistics",
+                "run"
+              ]
+            },
+            "description": "ADMIN can trigger the manual statistics job."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 202 accepted for ADMIN', function () {",
+                  "  pm.response.to.have.status(202);",
+                  "});",
+                  "pm.test('job accepted flag is true', function () {",
+                  "  pm.expect(pm.response.json().accepted).to.eql(true);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Analyst read room statistics → 200",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{analyst_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/{{room_id}}/statistics?from=2026-01-01&to=2030-12-31",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "{{room_id}}",
+                "statistics"
+              ],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "2026-01-01"
+                },
+                {
+                  "key": "to",
+                  "value": "2030-12-31"
+                }
+              ]
+            },
+            "description": "ANALYST is allowed to read statistics."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 for ANALYST', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('array response returned', function () {",
+                  "  pm.expect(pm.response.json()).to.be.an('array');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Admin search all bookings → 200 (any organizer)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{admin_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/bookings?size=50",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "bookings"
+              ],
+              "query": [
+                {
+                  "key": "size",
+                  "value": "50"
+                }
+              ]
+            },
+            "description": "ADMIN search is not clamped to their own subject; results may include several organizers."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 paged result', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "var page = pm.response.json();",
+                  "pm.test('paged booking list returned', function () {",
+                  "  pm.expect(page).to.have.property('items');",
+                  "  pm.expect(page.totalElements).to.be.at.least(1);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "7 · Actuator and docs exposure",
+      "description": "Actuator health (and API docs/Swagger UI) stay open for probes; every other actuator endpoint requires ADMIN: 401 without a token, 200 with an ADMIN token (SecurityConfig requestMatchers).",
+      "item": [
+        {
+          "name": "GET /actuator/health without token → 200",
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/actuator/health",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "actuator",
+                "health"
+              ]
+            },
+            "description": "Health is open (readiness/liveness probes) - no token."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 without token', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('overall status is UP', function () {",
+                  "  pm.expect(pm.response.json().status).to.eql('UP');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "GET /actuator/metrics without token → 401",
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/actuator/metrics",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "actuator",
+                "metrics"
+              ]
+            },
+            "description": "Other actuator endpoints need ADMIN - 401 without a token."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 401 without token', function () {",
+                  "  pm.response.to.have.status(401);",
+                  "});",
+                  "pm.test('problem+json code UNAUTHORIZED', function () {",
+                  "  pm.expect(pm.response.json().code).to.eql('UNAUTHORIZED');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "GET /actuator/metrics with USER token → 403",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{alice_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/actuator/metrics",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "actuator",
+                "metrics"
+              ]
+            },
+            "description": "A valid USER token still lacks the ADMIN role - 403."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 403 for USER token', function () {",
+                  "  pm.response.to.have.status(403);",
+                  "});",
+                  "pm.test('problem+json code FORBIDDEN', function () {",
+                  "  pm.expect(pm.response.json().code).to.eql('FORBIDDEN');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "GET /actuator/metrics with ADMIN token → 200",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{admin_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/actuator/metrics",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "actuator",
+                "metrics"
+              ]
+            },
+            "description": "ADMIN passes."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 for ADMIN token', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "GET /v3/api-docs without token → 200",
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v3/api-docs",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v3",
+                "api-docs"
+              ]
+            },
+            "description": "API docs are public (permitAll in SecurityConfig)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 without token', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        }
+      ]
+    }
+  ],
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Shared helper: lazily fetch and cache an access token for a realm",
+          "// user (password grant against the booking-api confidential client).",
+          "// A token is reused for 50 minutes (realm access token lifespan is 60).",
+          "var TOKEN_TTL_MS = 50 * 60 * 1000;",
+          "var ensureToken = function (user, password, varName) {",
+          "  var current = pm.collectionVariables.get(varName);",
+          "  var fetchedAt = Number(pm.collectionVariables.get(varName + '_fetched_at') || 0);",
+          "  if (current && fetchedAt && Date.now() - fetchedAt < TOKEN_TTL_MS) { return; }",
+          "  pm.sendRequest({",
+          "    url: pm.collectionVariables.get('keycloakBaseUrl') + '/realms/' + pm.collectionVariables.get('realm') + '/protocol/openid-connect/token',",
+          "    method: 'POST',",
+          "    header: { 'Content-Type': 'application/x-www-form-urlencoded' },",
+          "    body: { mode: 'urlencoded', urlencoded: [",
+          "      { key: 'grant_type', value: 'password' },",
+          "      { key: 'client_id', value: pm.collectionVariables.get('clientId') },",
+          "      { key: 'client_secret', value: pm.collectionVariables.get('clientSecret') },",
+          "      { key: 'username', value: user },",
+          "      { key: 'password', value: password }",
+          "    ] }",
+          "  }, function (err, res) {",
+          "    if (err) { throw new Error('Token request for ' + user + ' failed: ' + err.message); }",
+          "    if (res.code !== 200) { throw new Error('Token request for ' + user + ' returned HTTP ' + res.code + ': ' + res.text()); }",
+          "    pm.collectionVariables.set(varName, res.json().access_token);",
+          "    pm.collectionVariables.set(varName + '_fetched_at', String(Date.now()));",
+          "  });",
+          "};",
+          "pm.collectionVariables.set('ensureToken', String(ensureToken));",
+          "",
+          "// Default booking window: day after tomorrow 09:00-10:00 UTC.",
+          "var starts = new Date(Date.now() + 2 * 24 * 3600 * 1000);",
+          "starts.setUTCHours(9, 0, 0, 0);",
+          "var ends = new Date(starts.getTime() + 3600 * 1000);",
+          "pm.collectionVariables.set('starts_at', starts.toISOString());",
+          "pm.collectionVariables.set('ends_at', ends.toISOString());"
+        ]
+      }
+    },
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Shared assertions for the problem+json error contract.",
+          "pm.globals.set('expectProblem', JSON.stringify({}));"
+        ]
+      }
+    }
+  ]
+}

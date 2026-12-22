@@ -35,6 +35,14 @@ public final class ApiExceptions {
         return new DependencyUnavailableException(message);
     }
 
+    public static UnauthorizedException unauthorized(String message) {
+        return new UnauthorizedException(message);
+    }
+
+    public static ForbiddenException forbidden(String message) {
+        return new ForbiddenException(message);
+    }
+
     public static final class ValidationException extends ApiException {
         public ValidationException(String message) {
             super(HttpStatus.BAD_REQUEST, ErrorCode.VALIDATION_FAILED, message);
@@ -68,6 +76,18 @@ public final class ApiExceptions {
     public static final class DependencyUnavailableException extends ApiException {
         public DependencyUnavailableException(String message) {
             super(HttpStatus.SERVICE_UNAVAILABLE, ErrorCode.DEPENDENCY_UNAVAILABLE, message);
+        }
+    }
+
+    public static final class UnauthorizedException extends ApiException {
+        public UnauthorizedException(String message) {
+            super(HttpStatus.UNAUTHORIZED, ErrorCode.UNAUTHORIZED, message);
+        }
+    }
+
+    public static final class ForbiddenException extends ApiException {
+        public ForbiddenException(String message) {
+            super(HttpStatus.FORBIDDEN, ErrorCode.FORBIDDEN, message);
         }
     }
 }

@@ -49,6 +49,9 @@ class BookingServiceTest {
 
     private static final Instant NOW = Instant.parse("2026-06-01T10:00:00Z");
     private static final Clock CLOCK = Clock.fixed(NOW, ZoneOffset.UTC);
+    private static final BookingService.Caller USER_1 = new BookingService.Caller("user-1", false);
+    private static final BookingService.Caller USER_2 = new BookingService.Caller("user-2", false);
+    private static final BookingService.Caller ADMIN = new BookingService.Caller("admin", true);
 
     @Mock
     private BookingRepository bookingRepository;
@@ -86,7 +89,7 @@ class BookingServiceTest {
         stubSuccessfulCreate(roomId, activeRoom());
         Instant startsAt = NOW.plus(1, ChronoUnit.DAYS);
 
-        Booking booking = service.create(roomId, "user-1", "  Sprint planning  ",
+        Booking booking = service.create(USER_1, roomId, "  Sprint planning  ",
                 startsAt, startsAt.plus(2, ChronoUnit.HOURS));
 
         assertThat(booking.getTitle()).isEqualTo("Sprint planning");
@@ -102,22 +105,20 @@ class BookingServiceTest {
         // startsAt = now + 10 min; deadline = startsAt - 1h = now - 50 min -> fallback.
         Instant startsAt = NOW.plus(10, ChronoUnit.MINUTES);
 
-        Booking booking = service.create(roomId, "user-1", "Quick sync",
+        Booking booking = service.create(USER_1, roomId, "Quick sync",
                 startsAt, startsAt.plus(5, ChronoUnit.MINUTES));
 
         assertThat(booking.getConfirmationDeadline()).isEqualTo(NOW.plus(Duration.ofMinutes(15)));
     }
 
     @Test
-    void createRejectsBlankOrganizerAndTitle() {
+    void createRejectsBlankTitle() {
         UUID roomId = UUID.randomUUID();
         Instant startsAt = NOW.plus(1, ChronoUnit.DAYS);
 
-        assertThatThrownBy(() -> service.create(roomId, "  ", "Title", startsAt, startsAt.plusSeconds(3600)))
-                .isInstanceOf(ApiException.class)
-                .extracting("errorCode").isEqualTo(ErrorCode.VALIDATION_FAILED);
-
-        assertThatThrownBy(() -> service.create(roomId, "user-1", "   ", startsAt, startsAt.plusSeconds(3600)))
+        // The organizer identity comes from the JWT subject (Caller) and can
+        // no longer be blank; a blank title is still rejected.
+        assertThatThrownBy(() -> service.create(USER_1, roomId, "   ", startsAt, startsAt.plusSeconds(3600)))
                 .isInstanceOf(ApiException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.VALIDATION_FAILED);
     }
@@ -127,19 +128,19 @@ class BookingServiceTest {
         UUID roomId = UUID.randomUUID();
         Instant startsAt = NOW.plus(1, ChronoUnit.DAYS);
 
-        assertThatThrownBy(() -> service.create(roomId, "user-1", "Title", null, startsAt))
+        assertThatThrownBy(() -> service.create(USER_1, roomId, "Title", null, startsAt))
                 .isInstanceOf(ApiException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.VALIDATION_FAILED);
 
-        assertThatThrownBy(() -> service.create(roomId, "user-1", "Title", startsAt, null))
+        assertThatThrownBy(() -> service.create(USER_1, roomId, "Title", startsAt, null))
                 .isInstanceOf(ApiException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.VALIDATION_FAILED);
 
-        assertThatThrownBy(() -> service.create(roomId, "user-1", "Title", startsAt, startsAt))
+        assertThatThrownBy(() -> service.create(USER_1, roomId, "Title", startsAt, startsAt))
                 .isInstanceOf(ApiException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.VALIDATION_FAILED);
 
-        assertThatThrownBy(() -> service.create(roomId, "user-1", "Title",
+        assertThatThrownBy(() -> service.create(USER_1, roomId, "Title",
                 startsAt.plusSeconds(3600), startsAt))
                 .isInstanceOf(ApiException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.VALIDATION_FAILED);
@@ -149,7 +150,7 @@ class BookingServiceTest {
     void createRejectsBookingsInThePast() {
         UUID roomId = UUID.randomUUID();
 
-        assertThatThrownBy(() -> service.create(roomId, "user-1", "Title",
+        assertThatThrownBy(() -> service.create(USER_1, roomId, "Title",
                 NOW.minusSeconds(60), NOW.plusSeconds(3600)))
                 .isInstanceOf(ApiException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.VALIDATION_FAILED);
@@ -166,7 +167,7 @@ class BookingServiceTest {
         // After "now" but less than 30 minutes ahead.
         Instant startsAt = NOW.plus(10, ChronoUnit.MINUTES);
 
-        assertThatThrownBy(() -> strictService.create(roomId, "user-1", "Title",
+        assertThatThrownBy(() -> strictService.create(USER_1, roomId, "Title",
                 startsAt, startsAt.plusSeconds(600)))
                 .isInstanceOf(ApiException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.VALIDATION_FAILED);
@@ -177,7 +178,7 @@ class BookingServiceTest {
         UUID roomId = UUID.randomUUID();
         Instant startsAt = NOW.plus(1, ChronoUnit.DAYS);
 
-        assertThatThrownBy(() -> service.create(roomId, "user-1", "Title",
+        assertThatThrownBy(() -> service.create(USER_1, roomId, "Title",
                 startsAt, startsAt.plus(Duration.ofHours(9))))
                 .isInstanceOf(ApiException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.VALIDATION_FAILED);
@@ -191,7 +192,7 @@ class BookingServiceTest {
 
         Instant startsAt = NOW.plus(1, ChronoUnit.DAYS);
 
-        assertThatThrownBy(() -> service.create(roomId, "user-1", "Title",
+        assertThatThrownBy(() -> service.create(USER_1, roomId, "Title",
                 startsAt, startsAt.plusSeconds(3600)))
                 .isInstanceOfSatisfying(ApiExceptions.RateLimitException.class,
                         ex -> assertThat(ex.status()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS));
@@ -204,7 +205,7 @@ class BookingServiceTest {
         when(roomRepository.lockByIdForUpdate(roomId)).thenReturn(Optional.empty());
         Instant startsAt = NOW.plus(1, ChronoUnit.DAYS);
 
-        assertThatThrownBy(() -> service.create(roomId, "user-1", "Title",
+        assertThatThrownBy(() -> service.create(USER_1, roomId, "Title",
                 startsAt, startsAt.plusSeconds(3600)))
                 .isInstanceOf(ApiException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.NOT_FOUND);
@@ -218,7 +219,7 @@ class BookingServiceTest {
         when(roomRepository.lockByIdForUpdate(roomId)).thenReturn(Optional.of(disabled));
         Instant startsAt = NOW.plus(1, ChronoUnit.DAYS);
 
-        assertThatThrownBy(() -> service.create(roomId, "user-1", "Title",
+        assertThatThrownBy(() -> service.create(USER_1, roomId, "Title",
                 startsAt, startsAt.plusSeconds(3600)))
                 .isInstanceOf(ApiException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.BOOKING_CONFLICT);
@@ -234,7 +235,7 @@ class BookingServiceTest {
                         NOW)));
         Instant startsAt = NOW.plus(1, ChronoUnit.DAYS);
 
-        assertThatThrownBy(() -> service.create(roomId, "user-1", "Title",
+        assertThatThrownBy(() -> service.create(USER_1, roomId, "Title",
                 startsAt, startsAt.plusSeconds(3600)))
                 .isInstanceOf(ApiException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.BOOKING_CONFLICT);
@@ -245,14 +246,22 @@ class BookingServiceTest {
     // ------------------------------------------------------------------
 
     @Test
-    void getReturnsBookingOrThrowsNotFound() {
+    void getReturnsBookingToItsOrganizerOrThrowsNotFound() {
         Booking booking = new Booking(activeRoom(), "user-1", "Title",
                 NOW.plus(1, ChronoUnit.DAYS), NOW.plus(1, ChronoUnit.DAYS).plusSeconds(3600), NOW);
         UUID bookingId = UUID.randomUUID();
         when(bookingRepository.findById(bookingId)).thenReturn(Optional.of(booking));
 
-        assertThat(service.get(bookingId)).isSameAs(booking);
-        assertThatThrownBy(() -> service.get(UUID.randomUUID()))
+        assertThat(service.get(USER_1, bookingId)).isSameAs(booking);
+        // A different organizer gets the same 404 as a missing booking, so
+        // foreign ids cannot be probed (spec section 8: agreed 404).
+        assertThatThrownBy(() -> service.get(USER_2, bookingId))
+                .isInstanceOf(ApiException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.NOT_FOUND);
+        assertThatThrownBy(() -> service.get(new BookingService.Caller("ghost", false), bookingId))
+                .isInstanceOf(ApiException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.NOT_FOUND);
+        assertThatThrownBy(() -> service.get(USER_1, UUID.randomUUID()))
                 .isInstanceOf(ApiException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.NOT_FOUND);
     }
@@ -265,7 +274,7 @@ class BookingServiceTest {
     void searchRejectsUnknownRoom() {
         when(roomRepository.findById(any())).thenReturn(Optional.empty());
 
-        assertThatThrownBy(() -> service.search(UUID.randomUUID(), null, null, null, 0, 20))
+        assertThatThrownBy(() -> service.search(USER_1, UUID.randomUUID(), null, null, null, null, 0, 20))
                 .isInstanceOf(ApiException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.NOT_FOUND);
     }
@@ -277,12 +286,12 @@ class BookingServiceTest {
 
         ArgumentCaptor<Pageable> captor = ArgumentCaptor.forClass(Pageable.class);
 
-        service.search(null, null, null, null, -5, 0);
+        service.search(USER_1, null, null, null, null, null, -5, 0);
         verify(bookingRepository).findAll(any(Specification.class), captor.capture());
         assertThat(captor.getValue().getPageNumber()).isZero();
         assertThat(captor.getValue().getPageSize()).isEqualTo(20);
 
-        service.search(null, null, null, null, 0, 150);
+        service.search(USER_1, null, null, null, null, null, 0, 150);
         verify(bookingRepository, org.mockito.Mockito.times(2))
                 .findAll(any(Specification.class), captor.capture());
         assertThat(captor.getValue().getPageNumber()).isZero();
@@ -294,13 +303,66 @@ class BookingServiceTest {
         when(bookingRepository.findAll(any(Specification.class), any(Pageable.class)))
                 .thenReturn(Page.empty());
 
-        service.search(null, null, null, null, 0, 0);
+        service.search(USER_1, null, null, null, null, null, 0, 0);
 
         ArgumentCaptor<Pageable> captor = ArgumentCaptor.forClass(Pageable.class);
         verify(bookingRepository).findAll(any(Specification.class), captor.capture());
         // The service always sorts by startsAt descending, even for default paging.
         assertThat(captor.getValue()).isEqualTo(
                 PageRequest.of(0, 20, Sort.by("startsAt").descending()));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void searchRestrictsForeignOrganizerFilterToOwnBookings() {
+        when(bookingRepository.findAll(any(Specification.class), any(Pageable.class)))
+                .thenReturn(Page.empty());
+
+        // A user asking for another user's bookings only ever sees their own.
+        service.search(USER_1, null, null, null, null, "user-2", 0, 20);
+
+        ArgumentCaptor<Specification<Booking>> captor =
+                ArgumentCaptor.forClass((Class) Specification.class);
+        verify(bookingRepository).findAll(captor.capture(), any(Pageable.class));
+        org.springframework.data.jpa.domain.Specification<Booking> spec = captor.getValue();
+        // The effective organizer filter is the requester, not the requested id.
+        Booking probe = new Booking(activeRoom(), "user-1", "Title",
+                NOW.plus(1, ChronoUnit.DAYS), NOW.plus(1, ChronoUnit.DAYS).plusSeconds(3600), NOW);
+        jakarta.persistence.criteria.CriteriaBuilder cb =
+                org.mockito.Mockito.mock(jakarta.persistence.criteria.CriteriaBuilder.class);
+        jakarta.persistence.criteria.CriteriaQuery<?> query =
+                org.mockito.Mockito.mock(jakarta.persistence.criteria.CriteriaQuery.class);
+        jakarta.persistence.criteria.Root<Booking> root =
+                org.mockito.Mockito.mock(jakarta.persistence.criteria.Root.class);
+        jakarta.persistence.criteria.Path<Object> organizerPath =
+                org.mockito.Mockito.mock(jakarta.persistence.criteria.Path.class);
+        org.mockito.Mockito.when(root.get("organizerId")).thenReturn(organizerPath);
+        spec.toPredicate(root, query, cb);
+        org.mockito.Mockito.verify(cb).equal(organizerPath, "user-1");
+    }
+
+    @Test
+    void searchWithoutCallerAppliesRequestedOrganizerFilter() {
+        when(bookingRepository.findAll(any(Specification.class), any(Pageable.class)))
+                .thenReturn(Page.empty());
+
+        service.search(ADMIN, null, null, null, null, "user-2", 0, 20);
+
+        ArgumentCaptor<Specification<Booking>> captor =
+                ArgumentCaptor.forClass((Class) Specification.class);
+        verify(bookingRepository).findAll(captor.capture(), any(Pageable.class));
+        Specification<Booking> spec = captor.getValue();
+        jakarta.persistence.criteria.CriteriaBuilder cb =
+                org.mockito.Mockito.mock(jakarta.persistence.criteria.CriteriaBuilder.class);
+        jakarta.persistence.criteria.CriteriaQuery<?> query =
+                org.mockito.Mockito.mock(jakarta.persistence.criteria.CriteriaQuery.class);
+        jakarta.persistence.criteria.Root<Booking> root =
+                org.mockito.Mockito.mock(jakarta.persistence.criteria.Root.class);
+        jakarta.persistence.criteria.Path<Object> organizerPath =
+                org.mockito.Mockito.mock(jakarta.persistence.criteria.Path.class);
+        org.mockito.Mockito.when(root.get("organizerId")).thenReturn(organizerPath);
+        spec.toPredicate(root, query, cb);
+        org.mockito.Mockito.verify(cb).equal(organizerPath, "user-2");
     }
 
     // ------------------------------------------------------------------
@@ -316,11 +378,27 @@ class BookingServiceTest {
         UUID bookingId = UUID.randomUUID();
         when(bookingRepository.findById(bookingId)).thenReturn(Optional.of(booking));
 
-        com.booking.domain.BookingResult result = service.confirm(bookingId);
+        com.booking.domain.BookingResult result = service.confirm(USER_1, bookingId);
 
         // Idempotent re-confirmation yields AlreadyConfirmed and saves nothing.
         assertThat(result).isInstanceOf(com.booking.domain.BookingResult.AlreadyConfirmed.class);
         verify(bookingRepository, never()).save(any());
+    }
+
+    @Test
+    void confirmByForeignOrganizerIsRejectedWithNotFound() {
+        Booking booking = new Booking(activeRoom(), "user-1", "Title",
+                NOW.plus(1, ChronoUnit.DAYS), NOW.plus(1, ChronoUnit.DAYS).plusSeconds(3600), NOW);
+        booking.setTimestamps(NOW);
+        UUID bookingId = UUID.randomUUID();
+        when(bookingRepository.findById(bookingId)).thenReturn(Optional.of(booking));
+
+        // A different organizer gets the same 404 as a missing booking and
+        // the booking is left untouched (spec section 8).
+        assertThatThrownBy(() -> service.confirm(USER_2, bookingId))
+                .isInstanceOf(ApiException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.NOT_FOUND);
+        assertThat(booking.getStatus()).isEqualTo(BookingStatus.PENDING);
     }
 
     @Test
@@ -332,7 +410,7 @@ class BookingServiceTest {
         when(bookingRepository.findById(bookingId)).thenReturn(Optional.of(booking));
         when(bookingRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
 
-        com.booking.domain.BookingResult result = service.confirm(bookingId);
+        com.booking.domain.BookingResult result = service.confirm(USER_1, bookingId);
 
         // Record pattern deconstruction of the sealed result (section 12).
         if (result instanceof com.booking.domain.BookingResult.Confirmed(Booking b, Instant at)) {
@@ -354,7 +432,7 @@ class BookingServiceTest {
         when(bookingRepository.findById(bookingId)).thenReturn(Optional.of(booking));
 
         // The web layer maps IllegalStateException to 409 BOOKING_CONFLICT.
-        assertThatThrownBy(() -> service.confirm(bookingId))
+        assertThatThrownBy(() -> service.confirm(USER_1, bookingId))
                 .isInstanceOf(IllegalStateException.class);
     }
 
@@ -369,7 +447,7 @@ class BookingServiceTest {
         UUID bookingId = UUID.randomUUID();
         when(bookingRepository.findById(bookingId)).thenReturn(Optional.of(booking));
 
-        assertThatThrownBy(() -> service.confirm(bookingId))
+        assertThatThrownBy(() -> service.confirm(USER_1, bookingId))
                 .isInstanceOf(IllegalStateException.class);
     }
 
@@ -382,8 +460,8 @@ class BookingServiceTest {
         when(bookingRepository.findById(bookingId)).thenReturn(Optional.of(booking));
         when(bookingRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
 
-        com.booking.domain.BookingResult first = service.cancel(bookingId);
-        com.booking.domain.BookingResult second = service.cancel(bookingId);
+        com.booking.domain.BookingResult first = service.cancel(USER_1, bookingId);
+        com.booking.domain.BookingResult second = service.cancel(USER_1, bookingId);
 
         // Record patterns deconstruct the sealed results (section 12).
         if (first instanceof com.booking.domain.BookingResult.Cancelled(Booking b, boolean fresh)) {
@@ -409,8 +487,25 @@ class BookingServiceTest {
         UUID bookingId = UUID.randomUUID();
         when(bookingRepository.findById(bookingId)).thenReturn(Optional.of(booking));
 
-        assertThatThrownBy(() -> service.cancel(bookingId))
+        assertThatThrownBy(() -> service.cancel(USER_1, bookingId))
                 .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void cancelByForeignOrganizerIsRejectedWithNotFound() {
+        Booking booking = new Booking(activeRoom(), "user-1", "Title",
+                NOW.plus(1, ChronoUnit.DAYS), NOW.plus(1, ChronoUnit.DAYS).plusSeconds(3600), NOW);
+        booking.setTimestamps(NOW);
+        UUID bookingId = UUID.randomUUID();
+        when(bookingRepository.findById(bookingId)).thenReturn(Optional.of(booking));
+
+        // Spec section 3.2/8: a user can cancel only their own booking; the
+        // foreign caller receives the agreed 404 and nothing changes.
+        assertThatThrownBy(() -> service.cancel(USER_2, bookingId))
+                .isInstanceOf(ApiException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.NOT_FOUND);
+        assertThat(booking.getStatus()).isEqualTo(BookingStatus.PENDING);
+        verify(bookingRepository, never()).save(any());
     }
 
     // ------------------------------------------------------------------
@@ -441,7 +536,7 @@ class BookingServiceTest {
         BookingCommand command = new BookingCommand(room, "user-1", "  Trimmed command  ",
                 startsAt, startsAt.plus(2, ChronoUnit.HOURS), Duration.ofHours(8), Duration.ZERO);
 
-        Booking booking = service.create(command);
+        Booking booking = service.create(USER_1, command);
 
         assertThat(booking.getTitle()).isEqualTo("Trimmed command");
         assertThat(booking.getStatus()).isEqualTo(BookingStatus.PENDING);
@@ -457,7 +552,7 @@ class BookingServiceTest {
         BookingCommand command = new BookingCommand(room, "user-1", "Marathon",
                 startsAt, startsAt.plus(Duration.ofHours(9)), Duration.ofHours(8), Duration.ZERO);
 
-        assertThatThrownBy(() -> service.create(command))
+        assertThatThrownBy(() -> service.create(USER_1, command))
                 .isInstanceOf(ApiException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.VALIDATION_FAILED);
     }
@@ -494,3 +589,6 @@ class BookingServiceTest {
         assertThat(service.expireOverdue()).isZero();
     }
 }
+
+
+

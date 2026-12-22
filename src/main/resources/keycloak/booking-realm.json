@@ -1,0 +1,201 @@
+{
+  "realm": "booking",
+  "enabled": true,
+  "registrationAllowed": false,
+  "loginWithEmailAllowed": true,
+  "accessTokenLifespan": 3600,
+  "roles": {
+    "realm": [
+      { "name": "USER", "description": "View availability, create/confirm/cancel own bookings" },
+      { "name": "ADMIN", "description": "Manage rooms, cancel any booking, run admin jobs" },
+      { "name": "ANALYST", "description": "Read usage statistics" },
+      { "name": "OPERATOR", "description": "View and handle disputed notifications" }
+    ]
+  },
+  "clientScopes": [
+    {
+      "name": "basic",
+      "description": "Standard base claims: sub, auth_time, session_state etc.",
+      "protocol": "openid-connect",
+      "attributes": { "include.in.token.scope": "true" },
+      "protocolMappers": [
+        {
+          "name": "sub",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-sub-mapper",
+          "consentRequired": false,
+          "config": { "access.token.claim": "true", "id.token.claim": "true" }
+        },
+        {
+          "name": "auth_time",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usersessionmodel-note-mapper",
+          "consentRequired": false,
+          "config": { "user.session.note": "AUTH_TIME", "id.token.claim": "true", "access.token.claim": "true", "claim.name": "auth_time", "jsonType.label": "long" }
+        },
+        {
+          "name": "session_state",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-sessionstate-mapper",
+          "consentRequired": false,
+          "config": { "access.token.claim": "false", "id.token.claim": "true" }
+        },
+        {
+          "name": "acr",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-acr-mapper",
+          "consentRequired": false,
+          "config": { "id.token.claim": "true", "access.token.claim": "false" }
+        }
+      ]
+    },
+    {
+      "name": "roles",
+      "description": "Realm and client roles in the realm_access/resource_access claims",
+      "protocol": "openid-connect",
+      "attributes": { "include.in.token.scope": "true" },
+      "protocolMappers": [
+        {
+          "name": "realm roles",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-realm-role-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "foo",
+            "access.token.claim": "true",
+            "claim.name": "realm_access.roles",
+            "jsonType.label": "String",
+            "multivalued": "true"
+          }
+        },
+        {
+          "name": "client roles",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-client-role-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "foo",
+            "access.token.claim": "true",
+            "claim.name": "resource_access.${client_id}.roles",
+            "jsonType.label": "String",
+            "multivalued": "true"
+          }
+        }
+      ]
+    },
+    {
+      "name": "email",
+      "description": "Email claims",
+      "protocol": "openid-connect",
+      "attributes": { "include.in.token.scope": "true" },
+      "protocolMappers": [
+        {
+          "name": "email verified",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-property-mapper",
+          "consentRequired": false,
+          "config": { "user.attribute": "emailVerified", "id.token.claim": "true", "access.token.claim": "true", "claim.name": "email_verified", "jsonType.label": "boolean" }
+        }
+      ]
+    },
+    {
+      "name": "profile",
+      "description": "Profile claims (preferred_username etc.)",
+      "protocol": "openid-connect",
+      "attributes": { "include.in.token.scope": "true" },
+      "protocolMappers": [
+        {
+          "name": "username",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-property-mapper",
+          "consentRequired": false,
+          "config": { "user.attribute": "username", "id.token.claim": "true", "access.token.claim": "true", "claim.name": "preferred_username", "jsonType.label": "String" }
+        }
+      ]
+    },
+    {
+      "name": "booking-api-audience",
+      "description": "Adds the booking-api audience to access tokens so the resource server audience check passes",
+      "protocol": "openid-connect",
+      "attributes": { "include.in.token.scope": "true" },
+      "protocolMappers": [
+        {
+          "name": "booking-api-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.client.audience": "booking-api",
+            "id.token.claim": "false",
+            "access.token.claim": "true"
+          }
+        }
+      ]
+    }
+  ],
+  "clients": [
+    {
+      "clientId": "booking-api",
+      "name": "Booking API",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "secret": "booking-api-secret",
+      "standardFlowEnabled": false,
+      "serviceAccountsEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "fullScopeAllowed": true,
+      "defaultClientScopes": [ "profile", "email", "roles", "web-origins", "acr", "basic", "booking-api-audience" ],
+      "attributes": {
+        "post.logout.redirect.uris": "+"
+      }
+    }
+  ],
+  "users": [
+    {
+      "username": "alice",
+      "enabled": true,
+      "email": "alice@example.org",
+      "firstName": "Alice",
+      "lastName": "User",
+      "credentials": [ { "type": "password", "value": "alice-password", "temporary": false } ],
+      "realmRoles": [ "USER" ]
+    },
+    {
+      "username": "bob",
+      "enabled": true,
+      "email": "bob@example.org",
+      "firstName": "Bob",
+      "lastName": "Organizer",
+      "credentials": [ { "type": "password", "value": "bob-password", "temporary": false } ],
+      "realmRoles": [ "USER" ]
+    },
+    {
+      "username": "admin",
+      "enabled": true,
+      "email": "admin@example.org",
+      "firstName": "Ada",
+      "lastName": "Admin",
+      "credentials": [ { "type": "password", "value": "admin-password", "temporary": false } ],
+      "realmRoles": [ "ADMIN", "USER" ]
+    },
+    {
+      "username": "analyst",
+      "enabled": true,
+      "email": "analyst@example.org",
+      "firstName": "Anna",
+      "lastName": "Analyst",
+      "credentials": [ { "type": "password", "value": "analyst-password", "temporary": false } ],
+      "realmRoles": [ "ANALYST" ]
+    },
+    {
+      "username": "operator",
+      "enabled": true,
+      "email": "operator@example.org",
+      "firstName": "Ola",
+      "lastName": "Operator",
+      "credentials": [ { "type": "password", "value": "operator-password", "temporary": false } ],
+      "realmRoles": [ "OPERATOR" ]
+    }
+  ]
+}

@@ -7,7 +7,13 @@ info:
     date-time values that include an explicit time zone offset (for example
     `2026-01-15T10:00:00+02:00` or `2026-01-15T08:00:00Z`).
     Errors are returned as `application/problem+json`.
-  version: 1.0.0
+    Authentication is OAuth2 (JWT bearer tokens issued by Keycloak). The JWT
+    subject identifies the organizer of created bookings; realm roles
+    (USER, ADMIN, ANALYST, OPERATOR) authorize the operations. A missing or
+    invalid token yields 401, a valid token without the required role 403.
+  version: 1.2.0
+security:
+  - bearerAuth: []
 servers:
   - url: /
     description: Current host
@@ -15,7 +21,7 @@ tags:
   - name: Rooms
     description: Room management, listing and availability
   - name: Bookings
-    description: Booking lifecycle (create, read, search, confirm, cancel)
+    description: Booking lifecycle (create, read, search, confirm, cancel) with organizer ownership rules
   - name: Statistics
     description: Room usage statistics
   - name: Admin
@@ -235,7 +241,12 @@ paths:
       tags:
         - Bookings
       operationId: createBooking
-      summary: Create a booking organized by the supplied organizerId
+      summary: Create a booking for the authenticated organizer
+      description: >
+        Creates a PENDING booking. The organizer is the JWT subject of the
+        authenticated caller; it cannot be supplied or overridden by the
+        request body. The organizer may then confirm and cancel this booking;
+        other users neither see nor modify it. Requires the USER role.
       requestBody:
         required: true
         content:
@@ -290,6 +301,14 @@ paths:
           schema:
             type: string
             format: date-time
+        - name: organizerId
+          in: query
+          required: false
+          description: >
+            Only bookings organized by this organizer. A USER may only filter
+            by their own JWT subject; an ADMIN may filter by any organizer.
+          schema:
+            type: string
         - $ref: '#/components/parameters/Page'
         - $ref: '#/components/parameters/Size'
       responses:
@@ -307,17 +326,29 @@ paths:
         - Bookings
       operationId: getBooking
       summary: Get a booking by id
+      description: >
+        The booking is returned only to its organizer (the JWT subject must
+        match organizerId) or to an ADMIN; a USER requesting a foreign
+        booking receives 404, mirroring the "USER cannot read someone else's
+        booking" rule.
       parameters:
         - $ref: '#/components/parameters/BookingId'
       responses:
         '200':
-          description: The booking
+          description: The booking (visible to its organizer and to ADMIN)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/BookingResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '404':
-          $ref: '#/components/responses/NotFound'
+          description: >
+            No booking with this id for the requesting organizer (USER role)
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '503':
           $ref: '#/components/responses/DependencyUnavailable'
   /api/v1/bookings/{bookingId}/confirm:
@@ -327,8 +358,9 @@ paths:
       operationId: confirmBooking
       summary: Confirm a booking before the confirmation deadline
       description: >
-        Confirmation is allowed before the confirmationDeadline. Confirming an
-        already CONFIRMED booking is idempotent. Confirmation after the
+        Only the organizer of the booking (the JWT subject) may confirm it.
+        Confirmation is allowed before the confirmationDeadline. Confirming
+        an already CONFIRMED booking is idempotent. Confirmation after the
         deadline is prohibited.
       parameters:
         - $ref: '#/components/parameters/BookingId'
@@ -339,8 +371,17 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BookingResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
-          $ref: '#/components/responses/NotFound'
+          description: >
+            No booking with this id for the requesting organizer (USER role)
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '409':
           $ref: '#/components/responses/Conflict'
         '503':
@@ -351,6 +392,10 @@ paths:
         - Bookings
       operationId: cancelBooking
       summary: Cancel a booking
+      description: >
+        A USER may cancel only their own booking (JWT subject must match
+        organizerId); an ADMIN may cancel any booking. Cancelling an already
+        CANCELLED booking is idempotent.
       parameters:
         - $ref: '#/components/parameters/BookingId'
       responses:
@@ -360,8 +405,17 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BookingResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
-          $ref: '#/components/responses/NotFound'
+          description: >
+            No booking with this id for the requesting organizer (USER role)
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '409':
           $ref: '#/components/responses/Conflict'
         '503':
@@ -582,11 +636,6 @@ components:
         roomId:
           type: string
           format: uuid
-        organizerId:
-          type: string
-          description: >
-            Identifier of the booking organizer. Supplied by the caller while
-            authentication is disabled.
         title:
           type: string
           minLength: 1
@@ -729,3 +778,12 @@ components:
           type: string
           format: date-time
           description: Error occurrence time (UTC)
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: >
+        OAuth2 JWT bearer token issued by Keycloak. The token subject is the
+        organizer identity; realm roles (USER, ADMIN, ANALYST, OPERATOR)
+        authorize the operations.
