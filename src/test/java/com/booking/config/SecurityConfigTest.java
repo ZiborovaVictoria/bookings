@@ -4,21 +4,32 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.mockito.MockedStatic;
 import org.springframework.http.HttpStatus;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.core.AuthenticationException;
+import org.springframework.security.oauth2.core.OAuth2TokenValidator;
 import org.springframework.security.oauth2.core.OAuth2TokenValidatorResult;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtDecoders;
+import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.web.SecurityFilterChain;
 
+import java.io.IOException;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /**
  * Unit tests for the security configuration pieces that are cheap to verify
@@ -215,5 +226,94 @@ class SecurityConfigTest {
                 .getAnnotation(org.springframework.boot.autoconfigure.condition.ConditionalOnExpression.class);
         assertThat(annotation).isNotNull();
         assertThat(annotation.value()).contains("issuer-uri");
+    }
+
+    private static final String ISSUER = "https://kc.example.org/realms/booking";
+
+    /** The validator jwtDecoder() installs, captured without contacting an issuer. */
+    @SuppressWarnings("unchecked")
+    private static OAuth2TokenValidator<Jwt> installedValidator(String audience) {
+        NimbusJwtDecoder decoder = mock(NimbusJwtDecoder.class);
+        try (MockedStatic<JwtDecoders> decoders = mockStatic(JwtDecoders.class)) {
+            decoders.when(() -> JwtDecoders.fromIssuerLocation(ISSUER)).thenReturn(decoder);
+            assertThat(new SecurityConfig().jwtDecoder(new SecurityProperties(ISSUER, audience)))
+                    .isSameAs(decoder);
+        }
+        ArgumentCaptor<OAuth2TokenValidator<Jwt>> captor =
+                ArgumentCaptor.forClass((Class) OAuth2TokenValidator.class);
+        verify(decoder).setJwtValidator(captor.capture());
+        return captor.getValue();
+    }
+
+    private static Jwt liveToken(String issuer, String audience, Instant expiresAt) {
+        return Jwt.withTokenValue("token").header("alg", "RS256")
+                .issuer(issuer).audience(List.of(audience))
+                .issuedAt(expiresAt.minusSeconds(3600)).expiresAt(expiresAt).build();
+    }
+
+    @Test
+    void decoderWithAudienceChecksIssuerExpiryAndAudience() {
+        OAuth2TokenValidator<Jwt> validator = installedValidator("booking-api");
+        Instant valid = Instant.now().plusSeconds(600);
+
+        assertThat(validator.validate(liveToken(ISSUER, "booking-api", valid)).hasErrors()).isFalse();
+        assertThat(validator.validate(liveToken(ISSUER, "other-api", valid)).getErrors()).hasSize(1);
+        assertThat(validator.validate(liveToken("https://evil.example.org", "booking-api", valid))
+                .getErrors()).hasSize(1);
+        assertThat(validator.validate(liveToken(ISSUER, "booking-api", Instant.now().minusSeconds(600)))
+                .getErrors()).hasSize(1);
+        // Failures of both validators are reported together.
+        assertThat(validator.validate(liveToken("https://evil.example.org", "other-api", valid))
+                .getErrors()).hasSize(2);
+    }
+
+    @Test
+    void decoderWithoutAudienceStillChecksIssuerAndExpiry() {
+        OAuth2TokenValidator<Jwt> validator = installedValidator(null);
+        Instant valid = Instant.now().plusSeconds(600);
+
+        assertThat(validator.validate(liveToken(ISSUER, "any-api", valid)).hasErrors()).isFalse();
+        assertThat(validator.validate(liveToken("https://evil.example.org", "any-api", valid))
+                .hasErrors()).isTrue();
+        assertThat(validator.validate(liveToken(ISSUER, "any-api", Instant.now().minusSeconds(600)))
+                .hasErrors()).isTrue();
+    }
+
+    @Test
+    void decoderRejectsTokenWithoutAudienceClaim() {
+        Jwt token = Jwt.withTokenValue("token").header("alg", "RS256").issuer(ISSUER)
+                .expiresAt(Instant.now().plusSeconds(600)).build();
+
+        assertThat(installedValidator("booking-api").validate(token).getErrors()).hasSize(1);
+    }
+
+    // ------------------------------------------------------------------
+    // Malformed claims and broken connections
+    // ------------------------------------------------------------------
+
+    @Test
+    void converterIgnoresMalformedRolesAndBlankUsername() {
+        KeycloakRealmRoleConverter converter = new KeycloakRealmRoleConverter();
+
+        var mixed = converter.convert(jwt(Map.of("sub", "subject-42", "preferred_username", " ",
+                "realm_access", Map.of("roles", List.of("USER", " ", 42)))));
+        assertThat(mixed.getName()).isEqualTo("subject-42");
+        assertThat(mixed.getAuthorities()).extracting(Object::toString).containsExactly("ROLE_USER");
+
+        for (Object realmAccess : List.of(Map.of(), Map.of("roles", "ADMIN"), "ADMIN")) {
+            var token = converter.convert(jwt(Map.of("sub", "subject-42", "realm_access", realmAccess)));
+            assertThat(token.getAuthorities()).isEmpty();
+        }
+    }
+
+    @Test
+    void problemWriterSwallowsBrokenConnection() throws Exception {
+        HttpServletResponse response = mock(HttpServletResponse.class);
+        when(response.getWriter()).thenThrow(new IOException("connection reset"));
+
+        assertThatCode(() -> new SecurityConfig.ProblemJsonAccessDeniedHandler()
+                .handle(new MockHttpServletRequest(), response, new AccessDeniedException("nope")))
+                .doesNotThrowAnyException();
+        verify(response).setStatus(403);
     }
 }

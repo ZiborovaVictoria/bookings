@@ -211,4 +211,33 @@ class StatisticsServiceTest {
                 .isInstanceOf(ApiException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.VALIDATION_FAILED);
     }
+
+    @Test
+    void recalculateRejectsUnknownRoom() {
+        UUID roomId = UUID.randomUUID();
+        LocalDate day = LocalDate.parse("2026-06-01");
+        when(roomRepository.findById(roomId)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.recalculate(roomId, day, day))
+                .isInstanceOf(ApiException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.NOT_FOUND);
+    }
+
+    @Test
+    void recalculateDoesNotCountBookingEndingAtMidnightOnTheNextDay() {
+        UUID roomId = UUID.randomUUID();
+        Room room = room();
+        when(roomRepository.findById(roomId)).thenReturn(Optional.of(room));
+        when(bookingRepository.findAll(any(Specification.class), any(Pageable.class)))
+                .thenReturn(new org.springframework.data.domain.PageImpl<>(List.of(confirmedBooking(room,
+                        Instant.parse("2026-06-01T22:00:00Z"), Instant.parse("2026-06-02T00:00:00Z")))));
+
+        int rows = service.recalculate(roomId, LocalDate.parse("2026-06-01"), LocalDate.parse("2026-06-02"));
+
+        assertThat(rows).isEqualTo(2);
+        ArgumentCaptor<RoomStatistics> captor = ArgumentCaptor.forClass(RoomStatistics.class);
+        verify(statisticsRepository, org.mockito.Mockito.times(2)).save(captor.capture());
+        assertThat(captor.getAllValues()).extracting(RoomStatistics::getConfirmedCount).containsExactly(1L, 0L);
+        assertThat(captor.getAllValues()).extracting(RoomStatistics::getOccupiedSeconds).containsExactly(7200L, 0L);
+    }
 }

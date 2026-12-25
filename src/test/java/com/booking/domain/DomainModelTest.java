@@ -280,4 +280,20 @@ class DomainModelTest {
         assertThat(pk).isNotEqualTo("not a pk");
         assertThat(new RoomStatistics.Pk()).isEqualTo(new RoomStatistics.Pk());
     }
+
+    @Test
+    void statisticsPkEqualsItself() {
+        RoomStatistics.Pk pk = new RoomStatistics.Pk(UUID.randomUUID(), java.time.LocalDate.parse("2026-06-02"));
+
+        assertThat(pk.equals(pk)).isTrue();
+    }
+
+    @Test
+    void confirmExactlyAtDeadlineIsAllowed() {
+        Booking booking = pendingBooking();
+
+        booking.confirm(DEADLINE);
+
+        assertThat(booking.getStatus()).isEqualTo(BookingStatus.CONFIRMED);
+    }
 }

@@ -1,11 +1,16 @@
 package com.booking.aspect;
 
 import com.booking.config.BookingProperties;
+import com.booking.domain.AuditLog;
+import com.booking.domain.Booking;
 import com.booking.domain.Room;
 import com.booking.repository.AuditLogRepository;
 import com.booking.repository.RoomRepository;
 import com.booking.service.RoomService;
+import com.booking.web.BookingController;
 import com.booking.web.RoomController;
+import org.aspectj.lang.ProceedingJoinPoint;
+import org.aspectj.lang.Signature;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -18,6 +23,10 @@ import org.springframework.aop.aspectj.annotation.AspectJProxyFactory;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.http.ResponseEntity;
 import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
@@ -34,6 +43,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -77,6 +87,7 @@ class LoggingAspectTest {
     @AfterEach
     void tearDown() {
         RequestContextHolder.resetRequestAttributes();
+        SecurityContextHolder.clearContext();
         logger.detachAppender(appender);
         logger.setLevel(null);
     }
@@ -269,5 +280,135 @@ class LoggingAspectTest {
 
         assertThat(response.getStatusCode().value()).isEqualTo(201);
         verify(auditLogRepository).save(any());
+    }
+
+    // ------------------------------------------------------------------
+    // Audit actor, entity id and skipped requests
+    // ------------------------------------------------------------------
+
+    private static void bindRequest(String method) {
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(
+                new MockHttpServletRequest(method, "/api/v1/rooms")));
+    }
+
+    private static void authenticateAs(String username) {
+        Jwt jwt = Jwt.withTokenValue("token").header("alg", "none").subject("subject-id").build();
+        SecurityContextHolder.getContext().setAuthentication(
+                new JwtAuthenticationToken(jwt, List.of(), username));
+    }
+
+    private AuditLog savedAuditEntry() {
+        ArgumentCaptor<AuditLog> captor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogRepository).save(captor.capture());
+        return captor.getValue();
+    }
+
+    /** A controller call the real controllers cannot produce (domain object as argument). */
+    private static ProceedingJoinPoint bookingControllerCall(String method, Object... args) {
+        Signature signature = mock(Signature.class);
+        when(signature.getName()).thenReturn(method);
+        when(signature.getDeclaringType()).thenReturn(BookingController.class);
+        ProceedingJoinPoint joinPoint = mock(ProceedingJoinPoint.class);
+        when(joinPoint.getSignature()).thenReturn(signature);
+        when(joinPoint.getArgs()).thenReturn(args);
+        return joinPoint;
+    }
+
+    private static Booking booking(String organizerId) {
+        return new Booking(new Room("Board room", 10, null), organizerId, "Title",
+                NOW.plusSeconds(3600), NOW.plusSeconds(7200), NOW);
+    }
+
+    @Test
+    void auditActorIsTheAuthenticatedJwtUser() {
+        bindRequest("POST");
+        authenticateAs("alice");
+        stubSuccessfulCreate();
+
+        proxiedController().createRoom(createRoomRequest("Board room"));
+
+        assertThat(savedAuditEntry().getActorId()).isEqualTo("alice");
+    }
+
+    @Test
+    void auditActorFallsBackToAnonymousForBlankUsername() {
+        bindRequest("POST");
+        authenticateAs("  ");
+        stubSuccessfulCreate();
+
+        proxiedController().createRoom(createRoomRequest("Board room"));
+
+        assertThat(savedAuditEntry().getActorId()).isEqualTo("anonymous");
+    }
+
+    @Test
+    void auditActorIsTakenFromAnArgumentCarryingTheOrganizer() throws Throwable {
+        bindRequest("POST");
+        authenticateAs("alice");
+
+        aspect().traceAndLogController(bookingControllerCall("cancel", null, booking(" "), booking("bob")));
+
+        AuditLog saved = savedAuditEntry();
+        assertThat(saved.getActorId()).isEqualTo("bob");
+        // A single-word method name yields the action without an object prefix,
+        // and a call without a result has no entity id.
+        assertThat(saved.getAction()).isEqualTo("CANCELLED");
+        assertThat(saved.getEntityId()).isEqualTo("n/a");
+    }
+
+    @Test
+    void failedCallWithUuidArgumentRecordsThatEntityId() {
+        bindRequest("POST");
+        UUID roomId = UUID.randomUUID();
+        when(roomRepository.findById(roomId)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> proxiedController().disableRoom(roomId))
+                .isInstanceOf(com.booking.web.error.ApiException.class);
+
+        AuditLog saved = savedAuditEntry();
+        assertThat(saved.getAction()).isEqualTo("ROOM_DISABLE_FAILED");
+        assertThat(saved.getEntityId()).isEqualTo(roomId.toString());
+    }
+
+    @Test
+    void failedCallRecordsTheIdOfAnEntityArgument() throws Throwable {
+        bindRequest("POST");
+        UUID bookingId = UUID.randomUUID();
+        Booking persisted = booking("bob");
+        ReflectionTestUtils.setField(persisted, "id", bookingId);
+        ProceedingJoinPoint call = bookingControllerCall("confirmBooking", null, booking("bob"), persisted);
+        IllegalStateException failure = new IllegalStateException("late");
+        when(call.proceed()).thenThrow(failure);
+
+        assertThatThrownBy(() -> aspect().traceAndLogController(call)).isSameAs(failure);
+
+        assertThat(savedAuditEntry().getEntityId()).isEqualTo(bookingId.toString());
+    }
+
+    @Test
+    void auditFailureAfterFailedCallKeepsTheOriginalException() {
+        bindRequest("POST");
+        when(auditLogRepository.save(any()))
+                .thenThrow(new DataAccessResourceFailureException("audit db down"));
+
+        assertThatThrownBy(() -> proxiedController().createRoom(createRoomRequest(" ")))
+                .isInstanceOf(com.booking.web.error.ApiException.class)
+                .hasMessage("Room name is required");
+
+        assertThat(messages()).anyMatch(m -> m.startsWith("Failed to write audit entry for RoomController.createRoom"));
+    }
+
+    @Test
+    void headOptionsAndNonHttpCallsWriteNoAuditEntry() {
+        stubSuccessfulCreate();
+        for (String method : List.of("HEAD", "OPTIONS")) {
+            bindRequest(method);
+            proxiedController().createRoom(createRoomRequest("Board room"));
+        }
+        RequestContextHolder.resetRequestAttributes();
+        proxiedController().createRoom(createRoomRequest("Board room"));
+
+        verify(auditLogRepository, never()).save(any());
+        assertThat(messages()).contains("Entering RoomController.createRoom");
     }
 }

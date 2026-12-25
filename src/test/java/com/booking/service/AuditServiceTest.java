@@ -21,6 +21,7 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -100,5 +101,24 @@ class AuditServiceTest {
                         UUID.randomUUID(), selfReferencing))
                 .doesNotThrowAnyException();
         verify(auditLogRepository, never()).save(any());
+    }
+
+    @Test
+    void auditEventRequiresAction() {
+        for (String action : new String[] {null, "  "}) {
+            assertThatThrownBy(() -> new AuditEvent("user-1", action, "ROOM", null, NOW, null))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("action");
+        }
+    }
+
+    @Test
+    void auditEventSnapshotsMetadata() {
+        Map<String, Object> metadata = new HashMap<>(Map.of("capacity", 10));
+        AuditEvent event = new AuditEvent("user-1", "ROOM_CREATED", "ROOM", null, NOW, metadata);
+
+        metadata.put("capacity", 99);
+
+        assertThat(event.metadata()).containsExactly(Map.entry("capacity", 10));
     }
 }

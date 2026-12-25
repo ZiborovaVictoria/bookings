@@ -9,6 +9,9 @@ import com.booking.repository.RoomRepository;
 import com.booking.web.error.ApiException;
 import com.booking.web.error.ApiExceptions;
 import com.booking.web.error.ErrorCode;
+import jakarta.persistence.criteria.CriteriaBuilder;
+import jakarta.persistence.criteria.CriteriaQuery;
+import jakarta.persistence.criteria.Root;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -27,6 +30,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -35,8 +39,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -587,6 +594,191 @@ class BookingServiceTest {
         when(bookingRepository.findExpiredPending(NOW)).thenReturn(List.of());
 
         assertThat(service.expireOverdue()).isZero();
+    }
+
+    // ------------------------------------------------------------------
+    // caller identity, admin rules and boundaries
+    // ------------------------------------------------------------------
+
+    @Test
+    void callerRequiresNonBlankSubject() {
+        for (String subject : new String[] {null, "", "  "}) {
+            assertThatThrownBy(() -> new BookingService.Caller(subject, false))
+                    .isInstanceOf(ApiException.class)
+                    .extracting("errorCode").isEqualTo(ErrorCode.UNAUTHORIZED);
+        }
+    }
+
+    @Test
+    void createRejectsNullTitle() {
+        Instant startsAt = NOW.plus(1, ChronoUnit.DAYS);
+
+        assertThatThrownBy(() -> service.create(USER_1, UUID.randomUUID(), null,
+                startsAt, startsAt.plusSeconds(3600)))
+                .isInstanceOf(ApiException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.VALIDATION_FAILED);
+    }
+
+    @Test
+    void createAcceptsBookingOfExactlyMaxDuration() {
+        UUID roomId = UUID.randomUUID();
+        stubSuccessfulCreate(roomId, activeRoom());
+        Instant startsAt = NOW.plus(1, ChronoUnit.DAYS);
+
+        Booking booking = service.create(USER_1, roomId, "Full day",
+                startsAt, startsAt.plus(Duration.ofHours(8)));
+
+        assertThat(booking.getEndsAt()).isEqualTo(startsAt.plus(Duration.ofHours(8)));
+    }
+
+    @Test
+    void createAcceptsBookingStartingExactlyAtMinLeadTime() {
+        BookingService strictService = new BookingService(bookingRepository, roomRepository,
+                new BookingProperties(Duration.ofHours(8), Duration.ofHours(1), Duration.ofHours(2),
+                        Duration.ofMinutes(1), 3, Duration.ofHours(1), 30), CLOCK);
+        UUID roomId = UUID.randomUUID();
+        stubSuccessfulCreate(roomId, activeRoom());
+        Instant startsAt = NOW.plus(Duration.ofHours(2));
+
+        Booking booking = strictService.create(USER_1, roomId, "On the limit",
+                startsAt, startsAt.plusSeconds(3600));
+
+        assertThat(booking.getStartsAt()).isEqualTo(startsAt);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void adminSearchWithoutOrganizerAppliesNoOrganizerFilter() {
+        when(bookingRepository.findAll(any(Specification.class), any(Pageable.class)))
+                .thenReturn(Page.empty());
+
+        service.search(ADMIN, null, null, null, null, null, 0, 20);
+        service.search(ADMIN, null, null, null, null, "  ", 0, 20);
+
+        ArgumentCaptor<Specification<Booking>> captor =
+                ArgumentCaptor.forClass((Class) Specification.class);
+        verify(bookingRepository, times(2)).findAll(captor.capture(), any(Pageable.class));
+        List<Specification<Booking>> specifications = new ArrayList<>(captor.getAllValues());
+        // The repository filter itself also treats a blank organizer as absent.
+        specifications.add(BookingRepository.matchingFilters(null, null, null, null, "  "));
+        for (Specification<Booking> specification : specifications) {
+            Root<Booking> root = mock(Root.class);
+            specification.toPredicate(root, mock(CriteriaQuery.class), mock(CriteriaBuilder.class));
+            verifyNoInteractions(root);
+        }
+    }
+
+    @Test
+    void adminCancelsForeignBooking() {
+        Booking booking = new Booking(activeRoom(), "user-1", "Title",
+                NOW.plus(1, ChronoUnit.DAYS), NOW.plus(1, ChronoUnit.DAYS).plusSeconds(3600), NOW);
+        UUID bookingId = UUID.randomUUID();
+        when(bookingRepository.findById(bookingId)).thenReturn(Optional.of(booking));
+
+        service.cancel(ADMIN, bookingId);
+
+        assertThat(booking.getStatus()).isEqualTo(BookingStatus.CANCELLED);
+        verify(bookingRepository).save(booking);
+    }
+
+    // ------------------------------------------------------------------
+    // command-based create: rejected commands and deadline fallback
+    // ------------------------------------------------------------------
+
+    private static BookingCommand command(Instant startsAt, Instant endsAt, Duration minLeadTime) {
+        return new BookingCommand(activeRoom(), "user-1", "Title", startsAt, endsAt,
+                Duration.ofHours(8), minLeadTime);
+    }
+
+    private void assertCommandRejected(BookingCommand command, ErrorCode expected) {
+        assertThatThrownBy(() -> service.create(USER_1, command))
+                .isInstanceOf(ApiException.class)
+                .extracting("errorCode").isEqualTo(expected);
+        verify(bookingRepository, never()).save(any());
+    }
+
+    @Test
+    void commandCreateRejectsInvalidTimes() {
+        Instant startsAt = NOW.plus(1, ChronoUnit.DAYS);
+
+        assertCommandRejected(command(startsAt, startsAt, Duration.ZERO), ErrorCode.VALIDATION_FAILED);
+        assertCommandRejected(command(startsAt.plusSeconds(1), startsAt, Duration.ZERO),
+                ErrorCode.VALIDATION_FAILED);
+        // Starting exactly "now" already counts as a past booking.
+        assertCommandRejected(command(NOW, NOW.plusSeconds(3600), Duration.ZERO),
+                ErrorCode.VALIDATION_FAILED);
+        assertCommandRejected(command(NOW.plusSeconds(600), NOW.plusSeconds(3600), Duration.ofMinutes(30)),
+                ErrorCode.VALIDATION_FAILED);
+        verify(roomRepository, never()).lockByIdForUpdate(any());
+    }
+
+    @Test
+    void commandCreateRejectsMissingRoom() {
+        when(roomRepository.lockByIdForUpdate(any())).thenReturn(Optional.empty());
+
+        assertCommandRejected(command(NOW.plusSeconds(3600), NOW.plusSeconds(7200), Duration.ZERO),
+                ErrorCode.NOT_FOUND);
+    }
+
+    @Test
+    void commandCreateRejectsRoomDisabledSinceTheCommandWasBuilt() {
+        Room disabled = activeRoom();
+        disabled.disable();
+        when(roomRepository.lockByIdForUpdate(any())).thenReturn(Optional.of(disabled));
+
+        assertCommandRejected(command(NOW.plusSeconds(3600), NOW.plusSeconds(7200), Duration.ZERO),
+                ErrorCode.BOOKING_CONFLICT);
+    }
+
+    @Test
+    void commandCreateRejectsOverlappingBooking() {
+        Instant startsAt = NOW.plus(1, ChronoUnit.DAYS);
+        Instant endsAt = startsAt.plusSeconds(3600);
+        when(roomRepository.lockByIdForUpdate(any())).thenReturn(Optional.of(activeRoom()));
+        when(bookingRepository.findOverlapping(any(), eq(startsAt), eq(endsAt)))
+                .thenReturn(List.of(new Booking(activeRoom(), "other", "Taken", startsAt, endsAt, NOW)));
+
+        assertCommandRejected(command(startsAt, endsAt, Duration.ZERO), ErrorCode.BOOKING_CONFLICT);
+    }
+
+    @Test
+    void commandCreateFallsBackToNowPlus15MinutesWhenDeadlineIsNotInTheFuture() {
+        when(roomRepository.lockByIdForUpdate(any())).thenReturn(Optional.of(activeRoom()));
+        when(bookingRepository.findOverlapping(any(), any(), any())).thenReturn(List.of());
+        when(bookingRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        // startsAt - 1h window = now - 30 min -> fallback, still before startsAt.
+        Instant startsAt = NOW.plus(30, ChronoUnit.MINUTES);
+
+        Booking booking = service.create(USER_1, command(startsAt, startsAt.plusSeconds(3600), Duration.ZERO));
+
+        assertThat(booking.getConfirmationDeadline()).isEqualTo(NOW.plus(Duration.ofMinutes(15)));
+    }
+
+    @Test
+    void commandFactoryCopiesConfiguredLimits() {
+        BookingProperties properties = new BookingProperties(
+                Duration.ofHours(4), Duration.ofHours(1), Duration.ofMinutes(20),
+                Duration.ofMinutes(1), 3, Duration.ofHours(1), 30);
+        Room room = activeRoom();
+        Instant startsAt = NOW.plus(1, ChronoUnit.DAYS);
+
+        BookingCommand command = BookingCommand.of(room, "user-1", " Title ",
+                startsAt, startsAt.plusSeconds(3600), properties);
+
+        assertThat(command).isEqualTo(new BookingCommand(room, "user-1", "Title",
+                startsAt, startsAt.plusSeconds(3600), Duration.ofHours(4), Duration.ofMinutes(20)));
+    }
+
+    @Test
+    void commandRecordRejectsNullOrganizerAndTitle() {
+        Instant startsAt = NOW.plus(1, ChronoUnit.DAYS);
+
+        assertThatThrownBy(() -> new BookingCommand(activeRoom(), null, "Title",
+                startsAt, startsAt.plusSeconds(3600), Duration.ofHours(8), Duration.ZERO))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("organizerId");
+        assertThatThrownBy(() -> new BookingCommand(activeRoom(), "user-1", null,
+                startsAt, startsAt.plusSeconds(3600), Duration.ofHours(8), Duration.ZERO))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("title");
     }
 }
 

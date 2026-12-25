@@ -154,14 +154,14 @@ class BookingApiIntegrationTest {
     }
 
     @Test
-    void expiredTokenIsUnauthorized401() {
-        // A structurally valid token signed for a different (nonexistent)
-        // issuer is rejected by issuer validation -> 401.
+    void forgedTokenIsUnauthorized401() {
+        // A well-formed, unexpired token with a fake signature -> 401. Expiry
+        // and issuer validation are covered by SecurityConfigTest.
         ApiClient foreignIssuer = clientWithoutToken();
         foreignIssuer.setBearerToken(forgedTokenWithForeignIssuer());
-        Failure expired = expectFailure(foreignIssuer, () ->
+        Failure forged = expectFailure(foreignIssuer, () ->
                 bookings(foreignIssuer).searchBookings(null, null, null, null, null, null, null));
-        assertProblem(expired, 401, "UNAUTHORIZED");
+        assertProblem(forged, 401, "UNAUTHORIZED");
     }
 
     @Test
@@ -275,6 +275,42 @@ class BookingApiIntegrationTest {
 
         JobRunResponse job = adminApi(admin).runStatisticsJob();
         assertThat(job.getAccepted()).isTrue();
+    }
+
+    @Test
+    void operatorCannotManageRoomsCreateBookingsOrReadStatistics() {
+        ApiClient operator = client("operator");
+        RoomResponse room = adminCreatesRoom("Operator " + UUID.randomUUID(), 6);
+        LocalDate day = LocalDate.now(ZoneOffset.UTC);
+
+        assertProblem(expectFailure(operator, () -> rooms(operator).createRoom(
+                new CreateRoomRequest().name("Operator room").capacity(5))), 403, "FORBIDDEN");
+        assertProblem(expectFailure(operator, () -> rooms(operator).updateRoom(room.getId(),
+                new UpdateRoomRequest().capacity(7))), 403, "FORBIDDEN");
+        assertProblem(expectFailure(operator, () -> rooms(operator).disableRoom(room.getId())), 403, "FORBIDDEN");
+        assertProblem(expectFailure(operator, () -> bookings(operator).createBooking(
+                new CreateBookingRequest().roomId(room.getId()).title("Operator meeting")
+                        .startsAt(tomorrowAt(9)).endsAt(tomorrowAt(10)))), 403, "FORBIDDEN");
+        assertProblem(expectFailure(operator, () ->
+                statistics(operator).getRoomStatistics(room.getId(), day, day)), 403, "FORBIDDEN");
+        assertProblem(expectFailure(operator, () -> adminApi(operator).runStatisticsJob()), 403, "FORBIDDEN");
+    }
+
+    @Test
+    void debugAuthoritiesRequiresTokenAndReportsTheCaller() {
+        restTestClient.get().uri("/debug/authorities")
+                .exchange()
+                .expectStatus().isUnauthorized();
+
+        restTestClient.get().uri("/debug/authorities")
+                .header("Authorization", "Bearer " + token("analyst"))
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.username").isEqualTo("analyst")
+                .jsonPath("$.authenticated").isEqualTo(true)
+                .jsonPath("$.authorities[?(@.authority == 'ROLE_ANALYST')]").isNotEmpty()
+                .jsonPath("$.authorities[?(@.authority == 'ROLE_ADMIN')]").isEmpty();
     }
 
     @Test
@@ -1172,8 +1208,8 @@ class BookingApiIntegrationTest {
     }
 
     /**
-     * A syntactically plausible JWT issued by a nonexistent issuer - the
-     * resource server must reject it via issuer validation (401).
+     * A syntactically plausible JWT with a foreign issuer and a fake
+     * signature - the resource server must reject it (401).
      */
     private static String forgedTokenWithForeignIssuer() {
         String header = java.util.Base64.getUrlEncoder().withoutPadding()

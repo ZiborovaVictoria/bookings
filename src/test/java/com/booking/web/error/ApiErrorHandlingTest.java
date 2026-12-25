@@ -1,6 +1,12 @@
 package com.booking.web.error;
 
+import jakarta.validation.ConstraintViolationException;
+import jakarta.validation.Validation;
+import jakarta.validation.ValidatorFactory;
+import jakarta.validation.constraints.NotNull;
 import org.junit.jupiter.api.Test;
+import org.springframework.context.MessageSourceResolvable;
+import org.springframework.context.support.DefaultMessageSourceResolvable;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
@@ -9,6 +15,10 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.mock.http.MockHttpInputMessage;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.validation.method.ParameterValidationResult;
+import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 import org.springframework.validation.BeanPropertyBindingResult;
@@ -16,9 +26,14 @@ import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.core.MethodParameter;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * Unit tests for the error contract: every {@link GlobalExceptionHandler}
@@ -155,5 +170,86 @@ class ApiErrorHandlingTest {
     void unexpectedExceptionIsMappedTo500() {
         assertProblem(handler.handleUnexpected(new RuntimeException("boom")),
                 HttpStatus.INTERNAL_SERVER_ERROR, ErrorCode.INTERNAL_ERROR);
+    }
+
+    @Test
+    void securityExceptionFactoriesCarryStatusAndCode() {
+        assertProblem(handler.handleApiException(ApiExceptions.unauthorized("who are you")),
+                HttpStatus.UNAUTHORIZED, ErrorCode.UNAUTHORIZED);
+        assertProblem(handler.handleApiException(ApiExceptions.forbidden("not yours")),
+                HttpStatus.FORBIDDEN, ErrorCode.FORBIDDEN);
+    }
+
+    @Test
+    void securityFailuresAreMappedTo401And403WithoutLeakingDetails() {
+        var unauthorized = handler.handleAuthentication(new BadCredentialsException("internal detail"));
+        assertProblem(unauthorized, HttpStatus.UNAUTHORIZED, ErrorCode.UNAUTHORIZED);
+        assertThat(unauthorized.getBody().message()).doesNotContain("internal detail");
+
+        var forbidden = handler.handleAccessDenied(new AccessDeniedException("internal detail"));
+        assertProblem(forbidden, HttpStatus.FORBIDDEN, ErrorCode.FORBIDDEN);
+        assertThat(forbidden.getBody().message()).doesNotContain("internal detail");
+    }
+
+    // ------------------------------------------------------------------
+    // Validation message details
+    // ------------------------------------------------------------------
+
+    private static ParameterValidationResult parameterResult(String name, String... messages) {
+        MethodParameter parameter = mock(MethodParameter.class);
+        when(parameter.getParameterName()).thenReturn(name);
+        List<MessageSourceResolvable> errors = new ArrayList<>();
+        for (String message : messages) {
+            errors.add(new DefaultMessageSourceResolvable(new String[] {"code"}, message));
+        }
+        ParameterValidationResult result = mock(ParameterValidationResult.class);
+        when(result.getMethodParameter()).thenReturn(parameter);
+        when(result.getResolvableErrors()).thenReturn(errors);
+        return result;
+    }
+
+    @Test
+    void methodValidationListsEveryParameterErrorWithFallbacks() {
+        ParameterValidationResult named = parameterResult("size", "must be positive", null);
+        ParameterValidationResult unnamed = parameterResult(null, "is wrong");
+        HandlerMethodValidationException ex = mock(HandlerMethodValidationException.class);
+        when(ex.getParameterValidationResults()).thenReturn(List.of(named, unnamed));
+
+        var response = handler.handleMethodValidation(ex);
+
+        assertProblem(response, HttpStatus.BAD_REQUEST, ErrorCode.VALIDATION_FAILED);
+        assertThat(response.getBody().message())
+                .isEqualTo("size: must be positive; size: invalid value; parameter: is wrong");
+    }
+
+    @Test
+    void validationHandlersFallBackToGenericMessageWithoutDetails() throws NoSuchMethodException {
+        HandlerMethodValidationException methodValidation = mock(HandlerMethodValidationException.class);
+        when(methodValidation.getParameterValidationResults()).thenReturn(List.of());
+        MethodArgumentNotValidException bodyValidation = new MethodArgumentNotValidException(
+                methodParameter(), new BeanPropertyBindingResult(new Object(), "createRoomRequest"));
+
+        for (var response : List.of(
+                handler.handleMethodValidation(methodValidation),
+                handler.handleConstraintViolation(new ConstraintViolationException(Set.of())),
+                handler.handleValidation(bodyValidation))) {
+            assertProblem(response, HttpStatus.BAD_REQUEST, ErrorCode.VALIDATION_FAILED);
+            assertThat(response.getBody().message()).isEqualTo("Validation failed");
+        }
+    }
+
+    private record Validated(@NotNull(message = "is required") String name) {
+    }
+
+    @Test
+    void constraintViolationOnTopLevelPropertyKeepsItsName() {
+        try (ValidatorFactory factory = Validation.buildDefaultValidatorFactory()) {
+            var violations = factory.getValidator().validate(new Validated(null));
+
+            var response = handler.handleConstraintViolation(new ConstraintViolationException(violations));
+
+            assertProblem(response, HttpStatus.BAD_REQUEST, ErrorCode.VALIDATION_FAILED);
+            assertThat(response.getBody().message()).isEqualTo("name: is required");
+        }
     }
 }

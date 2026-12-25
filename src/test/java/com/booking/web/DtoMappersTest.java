@@ -99,4 +99,11 @@ class DtoMappersTest {
         assertThat(DtoMappers.toInstant(null)).isNull();
         assertThat(DtoMappers.toInstant(NOW_OFFSET)).isEqualTo(NOW);
     }
+
+    @Test
+    void statisticsEntryKeepsMissingCalculationTimeNull() {
+        RoomStatistics stats = new RoomStatistics(UUID.randomUUID(), LocalDate.parse("2026-06-01"));
+
+        assertThat(DtoMappers.toDto(stats).getCalculatedAt()).isNull();
+    }
 }

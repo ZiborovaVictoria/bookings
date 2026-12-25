@@ -5,6 +5,9 @@ import com.booking.domain.RoomStatus;
 import com.booking.repository.RoomRepository;
 import com.booking.web.error.ApiException;
 import com.booking.web.error.ErrorCode;
+import jakarta.persistence.criteria.CriteriaBuilder;
+import jakarta.persistence.criteria.CriteriaQuery;
+import jakarta.persistence.criteria.Root;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -26,7 +29,9 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -216,5 +221,31 @@ class RoomServiceTest {
         when(roomRepository.findAvailable(startsAt, endsAt, 5)).thenReturn(List.of(room));
 
         assertThat(service.findAvailable(startsAt, endsAt, 5)).containsExactly(room);
+    }
+
+    @Test
+    void createRejectsNullName() {
+        assertThatThrownBy(() -> service.create(null, 10, null))
+                .isInstanceOf(ApiException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.VALIDATION_FAILED);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void blankListFiltersAreTreatedAsAbsent() {
+        when(roomRepository.findAll(any(Specification.class), any(Pageable.class)))
+                .thenReturn(Page.empty());
+
+        service.list("  ", null, "  ", 0, 20);
+
+        ArgumentCaptor<Specification<Room>> captor = ArgumentCaptor.forClass((Class) Specification.class);
+        verify(roomRepository).findAll(captor.capture(), any(Pageable.class));
+        // Checked for the service call and for the repository filter on its own.
+        for (Specification<Room> specification : List.of(captor.getValue(),
+                RoomRepository.matchingFilters("  ", null, "  "))) {
+            Root<Room> root = mock(Root.class);
+            specification.toPredicate(root, mock(CriteriaQuery.class), mock(CriteriaBuilder.class));
+            verifyNoInteractions(root);
+        }
     }
 }
